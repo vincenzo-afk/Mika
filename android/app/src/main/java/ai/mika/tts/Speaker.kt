@@ -37,3 +37,4 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
         tts.shutdown()
     }
 }
+

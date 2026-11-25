@@ -24,6 +24,9 @@ import androidx.navigation.compose.rememberNavController
 import ai.mika.R
 import ai.mika.engine.EngineRepository
 import ai.mika.engine.EngineStateUi
+import ai.mika.ui.screens.assistant.AssistantScreen
+import ai.mika.ui.screens.execution.ExecutionScreen
+import ai.mika.ui.screens.execution.ResultScreen
 import ai.mika.ui.components.ConfirmCard
 import ai.mika.ui.components.MicButton
 import ai.mika.ui.components.MikaBottomBar
@@ -152,14 +155,47 @@ fun MikaNavHost(
                     }
                 }
 
-                Routes.ALL_37.filter { it != Routes.HOME }.forEach { route ->
-                    composable(route) {
-                        StubScreen(
-                            route = route,
-                            onBack = { navController.popBackStack() },
-                        )
-                    }
+                composable(Routes.ASSISTANT) {
+                    AssistantScreen(
+                        snapshot = snapshot,
+                        onSubmitText = { engine.submitText(it) },
+                        onToggleMic = {
+                            if (snapshot.micActive) {
+                                engine.cancel()
+                            } else {
+                                engine.startListening()
+                            }
+                        },
+                    )
                 }
+
+                composable(Routes.EXECUTION) {
+                    ExecutionScreen(
+                        snapshot = snapshot,
+                        onStop = { engine.cancel() },
+                        onApprove = { engine.respondConfirmation(it, true) },
+                        onReject = { engine.respondConfirmation(it, false) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.RESULT) {
+                    ResultScreen(
+                        task = snapshot.task,
+                        onDone = { navController.popBackStack() },
+                    )
+                }
+
+                Routes.ALL_37
+                    .filter { it != Routes.HOME && it != Routes.ASSISTANT && it != Routes.EXECUTION && it != Routes.RESULT }
+                    .forEach { route ->
+                        composable(route) {
+                            StubScreen(
+                                route = route,
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                    }
             }
         }
     }
