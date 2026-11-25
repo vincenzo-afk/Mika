@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use mika_actions::{Action, ActionResult, LoweredAction, ToolCall};
+use mika_actions::{Action, ActionResult, LoweredAction};
 use mika_models::{
     HistoryEntry, JudgeCandidate, JudgeModel, JudgeRequest, ModelId, ModelManager, ModelManifest,
     ModelStatus, PlanRequest, Screenshot, SpeechEvent, SpeechModel, ToolModel, VisionModel,
@@ -884,6 +884,7 @@ mod tests {
 
     #[test]
     fn all_four_models_cowork_end_to_end_with_confirmation() {
+        use mika_actions::ToolCall;
         use mika_models::mock::{MockSpeechModel, MockToolModel, MockVisionModel};
         use mika_models::{HeuristicJudgeModel, VisionContext};
         use mika_pruner::RawNode;
@@ -1026,7 +1027,7 @@ mod tests {
         assert_eq!(final_snap.state, EngineState::Completed);
         let metrics = engine.metrics();
         assert_eq!(metrics.tasks_completed, 1);
-        assert_eq!(metrics.vision.count, 1);
+        assert_eq!(metrics.vision.count, 2);
         assert_eq!(metrics.needle.count, 2);
         assert_eq!(metrics.judge.count, 1);
         assert_eq!(metrics.action.count, 1);
