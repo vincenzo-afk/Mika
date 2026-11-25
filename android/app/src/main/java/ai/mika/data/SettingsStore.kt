@@ -93,3 +93,4 @@ class SettingsStore @Inject constructor(
         private val KEY_REDACT_TEXT = booleanPreferencesKey("redact_text")
     }
 }
+

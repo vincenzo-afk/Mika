@@ -22,11 +22,20 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import ai.mika.R
+import ai.mika.device.PermissionStatus
 import ai.mika.engine.EngineRepository
 import ai.mika.engine.EngineStateUi
+import ai.mika.ui.screens.activity.ActivityScreen
 import ai.mika.ui.screens.assistant.AssistantScreen
 import ai.mika.ui.screens.execution.ExecutionScreen
 import ai.mika.ui.screens.execution.ResultScreen
+import ai.mika.ui.screens.models.ModelsScreen
+import ai.mika.ui.screens.onboarding.PermissionCenterScreen
+import ai.mika.ui.screens.onboarding.PrivacyIntroScreen
+import ai.mika.ui.screens.onboarding.SetupCompleteScreen
+import ai.mika.ui.screens.onboarding.WelcomeScreen
+import ai.mika.ui.screens.security.SecurityScreen
+import ai.mika.ui.screens.settings.SettingsScreen
 import ai.mika.ui.components.ConfirmCard
 import ai.mika.ui.components.MicButton
 import ai.mika.ui.components.MikaBottomBar
@@ -186,8 +195,86 @@ fun MikaNavHost(
                     )
                 }
 
+                composable(Routes.ACTIVITY) {
+                    ActivityScreen(tasks = listOfNotNull(snapshot.task))
+                }
+
+                composable(Routes.MODELS) {
+                    ModelsScreen(snapshot = snapshot)
+                }
+
+                composable(Routes.SECURITY) {
+                    SecurityScreen(
+                        mode = snapshot.mode,
+                        perms = PermissionStatus(
+                            micGranted = false,
+                            a11yConnected = false,
+                            notificationsGranted = false,
+                            batteryExempt = false,
+                            aapmEnabled = null,
+                        ),
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.SETTINGS) {
+                    SettingsScreen(onNavigate = { route -> navController.navigate(route) })
+                }
+
+                composable(Routes.ONBOARDING_WELCOME) {
+                    WelcomeScreen(onNext = { navController.navigate(Routes.ONBOARDING_PRIVACY) })
+                }
+
+                composable(Routes.ONBOARDING_PRIVACY) {
+                    PrivacyIntroScreen(
+                        onNext = { navController.navigate(Routes.ONBOARDING_PERMISSIONS) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.ONBOARDING_PERMISSIONS) {
+                    PermissionCenterScreen(
+                        status = PermissionStatus(
+                            micGranted = false,
+                            a11yConnected = false,
+                            notificationsGranted = false,
+                            batteryExempt = false,
+                            aapmEnabled = null,
+                        ),
+                        onRequestMic = {},
+                        onOpenAccessibility = {},
+                        onOpenNotifications = {},
+                        onContinue = { navController.navigate(Routes.ONBOARDING_COMPLETE) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.ONBOARDING_COMPLETE) {
+                    SetupCompleteScreen(
+                        onFinish = {
+                            navController.navigate(Routes.HOME) {
+                                popUpTo(Routes.ONBOARDING_WELCOME) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+
+                val wired = setOf(
+                    Routes.HOME,
+                    Routes.ASSISTANT,
+                    Routes.EXECUTION,
+                    Routes.RESULT,
+                    Routes.ACTIVITY,
+                    Routes.MODELS,
+                    Routes.SECURITY,
+                    Routes.SETTINGS,
+                    Routes.ONBOARDING_WELCOME,
+                    Routes.ONBOARDING_PRIVACY,
+                    Routes.ONBOARDING_PERMISSIONS,
+                    Routes.ONBOARDING_COMPLETE,
+                )
                 Routes.ALL_37
-                    .filter { it != Routes.HOME && it != Routes.ASSISTANT && it != Routes.EXECUTION && it != Routes.RESULT }
+                    .filterNot { it in wired }
                     .forEach { route ->
                         composable(route) {
                             StubScreen(
