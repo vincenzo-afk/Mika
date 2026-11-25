@@ -16,8 +16,13 @@
 | T1.6 | blocked | 2026-11-25 | | Android SDK/JDK Gradle toolchain not installed on host; ready to scaffold once Android SDK is available. |
 | T1.7 | blocked | 2026-11-25 | | Depends on T1.6 Android project skeleton. |
 | T2.1 | done | 2026-11-25 | 76bdb0b | `rust/mika-pruner/src/lib.rs`: `RawUiTree` -> `PrunedScreen` with password redaction, text merging, deduplication, 120-node cap; 5/5 tests pass. |
-| T2.2 | done | 2026-11-25 | | `rust/mika-core/src/router/{normalize.rs,fast.rs}`: normalization, spoken numbers, fast-path table (>=5 phrasings/rule), macro/model routing; 14/14 router tests pass. |
-| T2.3 | done | 2026-11-25 | | `rust/mika-core/src/policy/{denylist.rs,categories.rs,redact.rs,validate.rs}`: denylist, locked categories, password rule, OTP redaction, adversarial prompt-injection tests; 7/7 policy tests pass. |
-| T2.4 | done | 2026-11-25 | | `rust/mika-core/src/trace/store.rs`: JSONL trace writer, `list_tasks`, `get_trace`, `export_trace`, `delete_trace`, `purge_traces` (1000-task purge test passes). |
-| T2.5 | done | 2026-11-25 | | `rust/mika-core/src/orchestrator.rs`: pure `Orchestrator::step`, all transitions, confirmation, loop detection, retries, cancel from every active state < 200 ms; 5/5 orchestrator tests pass. |
-| T2.6 | todo | | | Next: Dictation flow + `ask_user` (`docs/10` §4), `MacroEngine` (`T2.7`), `ModelManager` (`T2.8`), `Metrics` (`T2.9`), `mika-cli` (`T2.11`). |
+| T2.2 | done | 2026-11-25 | 0883eda | `rust/mika-core/src/router/{normalize.rs,fast.rs}`: normalization, spoken numbers, fast-path table (>=5 phrasings/rule), macro/model routing; 14/14 router tests pass. |
+| T2.3 | done | 2026-11-25 | 0883eda | `rust/mika-core/src/policy/{denylist.rs,categories.rs,redact.rs,validate.rs}`: denylist, locked categories, password rule, OTP redaction, adversarial prompt-injection tests; 7/7 policy tests pass. |
+| T2.4 | done | 2026-11-25 | 0883eda | `rust/mika-core/src/trace/store.rs`: JSONL trace writer, `list_tasks`, `get_trace`, `export_trace`, `delete_trace`, `purge_traces` (1000-task purge test passes). |
+| T2.5 | done | 2026-11-25 | 0883eda | `rust/mika-core/src/orchestrator.rs`: pure `Orchestrator::step`, all transitions, confirmation, loop detection, retries, cancel from every active state < 200 ms; 5/5 orchestrator tests pass. |
+| T2.6 | done | 2026-11-25 | | `ask_user` + dictation flow in `Orchestrator`: speaks question, captures dictated transcript, feeds `PolicyContext::user_dictated_and_confirmed` + confirmation sheet; `ask_user_dictation_flow_and_confirmation` test passes. |
+| T2.7 | done | 2026-11-25 | | `rust/mika-core/src/macros/engine.rs`: `validate_macro`, `MacroDef`, `OnFailure`, collision/node-id/denylist/max-20 checks; validates `schemas/macro.example.json`. |
+| T2.8 | done | 2026-11-25 | | `rust/mika-models/src/manager.rs`: `ModelManager` with real SHA-256 verification, atomic staging/install, tamper detection (`ChecksumMismatch`), cleanup; `import_verifies_sha256_and_rejects_tamper` passes. |
+| T2.9 | done | 2026-11-25 | | `rust/mika-core/src/metrics.rs`: `LatencyHistogram` (p50/p95, `None` when empty) and `MetricsSnapshot`; 2/2 metrics tests pass. |
+| T2.10 | blocked | 2026-11-25 | | Depends on T0.2 model weights for live Cactus inference (`cactus-rs` v0.3.0 ready behind traits). |
+| T2.11 | done | 2026-11-25 | | `rust/mika-cli/src/main.rs`: `route`, `prune`, `validate-macro`, `run` (end-to-end mock loop), `version`; 2/2 CLI tests + smoke runs pass. |

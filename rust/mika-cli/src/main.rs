@@ -1,6 +1,242 @@
 #![forbid(unsafe_code)]
-//! PC test & benchmark harness for Mika.
+//! PC test & benchmark harness for Mika (`docs/29-task-breakdown.md` T2.11).
 
-fn main() {
-    println!("mika-cli v{}", env!("CARGO_PKG_VERSION"));
+use std::env;
+use std::fs;
+use std::process::ExitCode;
+
+use mika_actions::{Action, ActionResult, ToolCall};
+use mika_core::{
+    route_command, validate_macro, Effect, EngineConfig, EngineState, Orchestrator,
+    OrchestratorEvent,
+};
+use mika_models::mock::MockToolModel;
+use mika_models::{PlanRequest, ToolModel};
+use mika_pruner::{prune, RawUiTree};
+
+fn print_usage() {
+    eprintln!(
+        "mika-cli v{}
+Usage:
+  mika-cli route <command>
+  mika-cli prune <raw-tree.json>
+  mika-cli validate-macro <macro.json>
+  mika-cli run <command> [--tree <raw-tree.json>]
+  mika-cli version",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+fn cmd_route(args: &[String]) -> ExitCode {
+    if args.is_empty() {
+        eprintln!("error: missing <command>");
+        return ExitCode::FAILURE;
+    }
+    let cmd = args.join(" ");
+    let route = route_command(&cmd, &[]);
+    println!("{route:?}");
+    ExitCode::SUCCESS
+}
+
+fn cmd_prune(args: &[String]) -> ExitCode {
+    let Some(path) = args.first() else {
+        eprintln!("error: missing <raw-tree.json>");
+        return ExitCode::FAILURE;
+    };
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error reading {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let tree: RawUiTree = match serde_json::from_str(&raw) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("error parsing RawUiTree JSON: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let pruned = prune(&tree);
+    println!(
+        "hash={:#018x} nodes={} scrollable={}",
+        pruned.screen_hash,
+        pruned.nodes.len(),
+        pruned.scroll_hint.has_scrollable
+    );
+    print!("{}", pruned.to_prompt_text());
+    ExitCode::SUCCESS
+}
+
+fn cmd_validate_macro(args: &[String]) -> ExitCode {
+    let Some(path) = args.first() else {
+        eprintln!("error: missing <macro.json>");
+        return ExitCode::FAILURE;
+    };
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error reading {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let res = validate_macro(&raw, &EngineConfig::default());
+    println!("{}", serde_json::to_string_pretty(&res).unwrap_or_default());
+    if res.valid {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn cmd_run(args: &[String]) -> ExitCode {
+    if args.is_empty() {
+        eprintln!("error: missing <command>");
+        return ExitCode::FAILURE;
+    }
+
+    let mut tree_path: Option<&str> = None;
+    let mut cmd_parts = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--tree" {
+            if i + 1 >= args.len() {
+                eprintln!("error: --tree requires a path");
+                return ExitCode::FAILURE;
+            }
+            tree_path = Some(&args[i + 1]);
+            i += 2;
+        } else {
+            cmd_parts.push(args[i].as_str());
+            i += 1;
+        }
+    }
+    let command = cmd_parts.join(" ");
+
+    let screen = if let Some(path) = tree_path {
+        let raw = match fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("error reading {path}: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let tree: RawUiTree = match serde_json::from_str(&raw) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("error parsing RawUiTree JSON: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        prune(&tree)
+    } else {
+        mika_pruner::PrunedScreen {
+            package: "com.android.launcher".into(),
+            screen_w: 1080,
+            screen_h: 2400,
+            nodes: Vec::new(),
+            screen_hash: 0,
+            scroll_hint: Default::default(),
+        }
+    };
+
+    let mut mock_tool = MockToolModel::new([Ok(ToolCall::new(Action::Done {
+        summary: "Mock completed".into(),
+    }))]);
+    let mut orch = Orchestrator::new(EngineConfig::default());
+    let mut fx = orch.step(OrchestratorEvent::TextCommand(command.clone()));
+
+    let mut safety_guard = 0u32;
+    while !orch.state().is_terminal() && orch.state() != EngineState::Idle {
+        safety_guard += 1;
+        if safety_guard > 32 {
+            eprintln!("error: mock run exceeded 32 iterations");
+            return ExitCode::FAILURE;
+        }
+
+        let mut next_event = None;
+        for effect in fx.drain(..) {
+            match effect {
+                Effect::CaptureUi => {
+                    next_event = Some(OrchestratorEvent::Screen(screen.clone()));
+                }
+                Effect::RunNeedle => {
+                    let req = PlanRequest {
+                        goal: command.clone(),
+                        screen: screen.to_prompt_text(),
+                        vision: None,
+                        history: Vec::new(),
+                        tools_json: "{}".into(),
+                    };
+                    match mock_tool.plan(&req) {
+                        Ok(tc) => next_event = Some(OrchestratorEvent::Plan(tc)),
+                        Err(_) => {
+                            next_event = Some(OrchestratorEvent::PlanFailed(
+                                mika_core::ErrorCode::ModelInferFailed,
+                            ))
+                        }
+                    }
+                }
+                Effect::Perform { action, .. } => {
+                    println!("perform: {action:?}");
+                    next_event = Some(OrchestratorEvent::ActionDone(ActionResult::Ok));
+                }
+                Effect::Speak(msg) => {
+                    println!("speak: {msg}");
+                }
+                Effect::Finish(res) => {
+                    println!("finish: {res:?}");
+                }
+                _ => {}
+            }
+        }
+        if let Some(ev) = next_event {
+            fx = orch.step(ev);
+        } else {
+            break;
+        }
+    }
+
+    println!("final_state={:?}", orch.state());
+    ExitCode::SUCCESS
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let Some(sub) = args.first().map(String::as_str) else {
+        print_usage();
+        return ExitCode::FAILURE;
+    };
+    let rest = &args[1..];
+    match sub {
+        "route" => cmd_route(rest),
+        "prune" => cmd_prune(rest),
+        "validate-macro" => cmd_validate_macro(rest),
+        "run" => cmd_run(rest),
+        "version" => {
+            println!("mika-cli v{}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        _ => {
+            print_usage();
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mock_end_to_end_fast_path_run_succeeds() {
+        let code = cmd_run(&["open".into(), "settings".into()]);
+        assert_eq!(code, ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn mock_end_to_end_model_run_succeeds() {
+        let code = cmd_run(&["send".into(), "hello".into()]);
+        assert_eq!(code, ExitCode::SUCCESS);
+    }
 }

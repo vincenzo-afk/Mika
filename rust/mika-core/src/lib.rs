@@ -4,6 +4,8 @@
 pub mod config;
 pub mod error;
 pub mod events;
+pub mod macros;
+pub mod metrics;
 pub mod orchestrator;
 pub mod policy;
 pub mod router;
@@ -13,6 +15,8 @@ pub mod trace;
 pub use config::{BackendPref, ConfigApplyResult, ConfirmPrefs, EngineConfig, VisionMode};
 pub use error::{ErrorCatalogEntry, ErrorCode, MikaError};
 pub use events::{EngineEvent, TaskSummary, WarningCode};
+pub use macros::{validate_macro, MacroDef, MacroValidation, OnFailure, ValidationIssue};
+pub use metrics::{LatencyHistogram, MetricsCollector, MetricsSnapshot, StageStats};
 pub use orchestrator::{Effect, Orchestrator, OrchestratorEvent};
 pub use policy::{redact_text_for_trace, validate_action, Decision, PolicyContext};
 pub use router::{normalize, route_command, Route};

@@ -1,9 +1,12 @@
 #![forbid(unsafe_code)]
 //! Model traits, mock backend, and model manager for Mika.
 
+pub mod manager;
 pub mod mock;
 pub mod traits;
 pub mod types;
+
+pub use manager::{compute_sha256, ManifestEntry, ModelManager, ModelManifest};
 
 pub use traits::{JudgeModel, ModelBackend, SpeechModel, ToolModel, VisionModel};
 pub use types::{

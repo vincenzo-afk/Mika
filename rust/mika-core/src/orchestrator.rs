@@ -71,6 +71,8 @@ pub struct Orchestrator {
     retries_for_step: u32,
     seen_screen_actions: HashSet<(u64, &'static str)>,
     verifying_after_action: bool,
+    awaiting_dictation: bool,
+    dictated_text: Option<String>,
     now_ms: u64,
 }
 
@@ -89,6 +91,8 @@ impl Orchestrator {
             retries_for_step: 0,
             seen_screen_actions: HashSet::new(),
             verifying_after_action: false,
+            awaiting_dictation: false,
+            dictated_text: None,
             now_ms: 0,
         }
     }
@@ -134,6 +138,10 @@ impl Orchestrator {
 
     pub fn confirmation(&self) -> Option<&ConfirmationView> {
         self.confirmation.as_ref()
+    }
+
+    pub fn dictated_text(&self) -> Option<&str> {
+        self.dictated_text.as_deref()
     }
 
     pub fn set_now_ms(&mut self, now_ms: u64) {
@@ -203,8 +211,16 @@ impl Orchestrator {
                 EngineState::WakeDetected | EngineState::Listening | EngineState::Transcribing,
                 OrchestratorEvent::Transcript(cmd),
             ) => {
-                self.start_task(&cmd, Source::Voice, &mut fx);
-                self.route_and_dispatch(&cmd, &mut fx);
+                if self.awaiting_dictation {
+                    self.awaiting_dictation = false;
+                    self.dictated_text = Some(cmd);
+                    self.mark_last_step(StepStatus::Done);
+                    self.state = EngineState::Planning;
+                    fx.push(Effect::RunNeedle);
+                } else {
+                    self.start_task(&cmd, Source::Voice, &mut fx);
+                    self.route_and_dispatch(&cmd, &mut fx);
+                }
             }
             (EngineState::Observing, OrchestratorEvent::Screen(screen)) => {
                 self.current_screen = Some(screen.clone());
@@ -384,6 +400,17 @@ impl Orchestrator {
                     fx,
                 );
             }
+            Action::AskUser { question } => {
+                let title = Action::AskUser {
+                    question: question.clone(),
+                }
+                .step_title(None);
+                self.push_step(title, StepStatus::WaitingUser);
+                self.awaiting_dictation = true;
+                self.state = EngineState::Listening;
+                fx.push(Effect::Speak(question));
+                fx.push(Effect::StartListening);
+            }
             action => {
                 // Step limit check.
                 let step_count = self.task.as_ref().map_or(0, |t| t.steps.len() as u32);
@@ -431,7 +458,7 @@ impl Orchestrator {
                 Action::OpenApp { package, .. } => package.clone(),
                 _ => None,
             },
-            user_dictated_and_confirmed: false,
+            user_dictated_and_confirmed: self.dictated_text.is_some(),
         };
 
         match validate_action(&action, self.current_screen.as_ref(), &ctx, &self.cfg) {
@@ -784,5 +811,37 @@ mod tests {
                 ..
             })
         )));
+    }
+
+    #[test]
+    fn ask_user_dictation_flow_and_confirmation() {
+        let mut o = Orchestrator::new(EngineConfig::default());
+        o.step(OrchestratorEvent::TextCommand("reply to Sam".into()));
+        o.step(OrchestratorEvent::Screen(screen_with_send()));
+
+        let fx_ask = o.step(OrchestratorEvent::Plan(ToolCall::new(Action::AskUser {
+            question: "What should I say?".into(),
+        })));
+        assert_eq!(o.state(), EngineState::Listening);
+        assert!(fx_ask
+            .iter()
+            .any(|e| matches!(e, Effect::Speak(q) if q == "What should I say?")));
+        assert!(fx_ask.iter().any(|e| matches!(e, Effect::StartListening)));
+
+        let fx_ans = o.step(OrchestratorEvent::Transcript("On my way".into()));
+        assert_eq!(o.state(), EngineState::Planning);
+        assert_eq!(o.dictated_text(), Some("On my way"));
+        assert!(fx_ans.iter().any(|e| matches!(e, Effect::RunNeedle)));
+
+        o.step(OrchestratorEvent::Plan(ToolCall::new(Action::TypeText {
+            id: Some(1),
+            text: "On my way".into(),
+            submit: true,
+        })));
+        assert_eq!(o.state(), EngineState::AwaitingConfirmation);
+        assert_eq!(
+            o.confirmation().unwrap().content.as_deref(),
+            Some("On my way")
+        );
     }
 }
