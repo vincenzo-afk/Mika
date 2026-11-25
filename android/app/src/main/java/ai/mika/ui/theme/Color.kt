@@ -51,3 +51,4 @@ val LightColors = MikaColors(
     error = Color(0xFFB3261E),
     info = Color(0xFF1A56B0),
 )
+

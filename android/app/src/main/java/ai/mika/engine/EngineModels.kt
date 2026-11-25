@@ -109,3 +109,4 @@ data class EngineSnapshotUi(
     val confirmation: ConfirmationUi?,
     val seq: Long,
 )
+

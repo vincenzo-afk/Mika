@@ -9,3 +9,4 @@
     android:description="@string/a11y_description"
     android:notificationTimeout="100"
     android:settingsActivity="ai.mika.MikaActivity" />
+

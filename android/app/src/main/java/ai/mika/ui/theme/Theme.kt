@@ -49,6 +49,7 @@ fun MikaTheme(
     CompositionLocalProvider(LocalMikaColors provides colors) {
         MaterialTheme(
             colorScheme = materialScheme,
+            typography = MikaTypography,
             content = content,
         )
     }

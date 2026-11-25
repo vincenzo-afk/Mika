@@ -7,4 +7,13 @@
     <string name="stop_action">Stop</string>
     <string name="approve_action">Approve</string>
     <string name="reject_action">Reject</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_assistant">Assistant</string>
+    <string name="nav_activity">Activity</string>
+    <string name="nav_models">Models</string>
+    <string name="nav_settings">Settings</string>
+    <string name="mic_button_cd">Start or stop voice listening</string>
+    <string name="back_button_cd">Navigate back</string>
+    <string name="next_step_after_observe">Next step is decided after observing the screen</string>
+    <string name="confirm_title">Approval required</string>
 </resources>

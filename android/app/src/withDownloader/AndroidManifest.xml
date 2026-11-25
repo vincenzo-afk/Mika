@@ -3,3 +3,4 @@
     <!-- Only the withDownloader flavor may request INTERNET for optional model downloads. -->
     <uses-permission android:name="android.permission.INTERNET" />
 </manifest>
+

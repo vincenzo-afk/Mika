@@ -91,3 +91,4 @@ object Routes {
         SETTINGS_TROUBLESHOOTING,
     )
 }
+
