@@ -28,6 +28,7 @@ import ai.mika.device.PermissionStatus
 import ai.mika.engine.ConfirmCategoryUi
 import ai.mika.engine.EngineRepository
 import ai.mika.engine.EngineStateUi
+import ai.mika.ui.screens.activity.ActivityDetailScreen
 import ai.mika.ui.screens.activity.ActivityScreen
 import ai.mika.ui.screens.assistant.AssistantScreen
 import ai.mika.ui.screens.diagnostics.AboutScreen
@@ -36,14 +37,17 @@ import ai.mika.ui.screens.diagnostics.MacroEditorScreen
 import ai.mika.ui.screens.diagnostics.MacrosScreen
 import ai.mika.ui.screens.diagnostics.PerformanceScreen
 import ai.mika.ui.screens.diagnostics.TroubleshootingScreen
+import ai.mika.ui.screens.execution.ConfirmationModalScreen
 import ai.mika.ui.screens.execution.ExecutionScreen
 import ai.mika.ui.screens.execution.ResultScreen
 import ai.mika.ui.screens.models.ModelDetailScreen
 import ai.mika.ui.screens.models.ModelInstallScreen
 import ai.mika.ui.screens.models.ModelsScreen
+import ai.mika.ui.screens.onboarding.OnboardingStepScreen
 import ai.mika.ui.screens.onboarding.PermissionCenterScreen
 import ai.mika.ui.screens.onboarding.PrivacyIntroScreen
 import ai.mika.ui.screens.onboarding.SetupCompleteScreen
+import ai.mika.ui.screens.onboarding.SplashScreen
 import ai.mika.ui.screens.onboarding.WelcomeScreen
 import ai.mika.ui.screens.security.ConfirmationPrefsScreen
 import ai.mika.ui.screens.security.DenylistScreen
@@ -182,6 +186,22 @@ fun MikaNavHost(
                     }
                 }
 
+                composable(Routes.SPLASH) {
+                    SplashScreen(
+                        onboardingComplete = true,
+                        onNavigateHome = {
+                            navController.navigate(Routes.HOME) {
+                                popUpTo(Routes.SPLASH) { inclusive = true }
+                            }
+                        },
+                        onNavigateWelcome = {
+                            navController.navigate(Routes.ONBOARDING_WELCOME) {
+                                popUpTo(Routes.SPLASH) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+
                 composable(Routes.ASSISTANT) {
                     AssistantScreen(
                         snapshot = snapshot,
@@ -196,6 +216,22 @@ fun MikaNavHost(
                     )
                 }
 
+                composable(Routes.ASSISTANT_LISTENING) {
+                    AssistantScreen(
+                        snapshot = snapshot,
+                        onSubmitText = { engine.submitText(it) },
+                        onToggleMic = { engine.cancel() },
+                    )
+                }
+
+                composable(Routes.ASSISTANT_PROCESSING) {
+                    AssistantScreen(
+                        snapshot = snapshot,
+                        onSubmitText = { engine.submitText(it) },
+                        onToggleMic = { engine.cancel() },
+                    )
+                }
+
                 composable(Routes.EXECUTION) {
                     ExecutionScreen(
                         snapshot = snapshot,
@@ -203,6 +239,15 @@ fun MikaNavHost(
                         onApprove = { engine.respondConfirmation(it, true) },
                         onReject = { engine.respondConfirmation(it, false) },
                         onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.CONFIRMATION) {
+                    ConfirmationModalScreen(
+                        confirmation = snapshot.confirmation,
+                        onApprove = { engine.respondConfirmation(it, true) },
+                        onReject = { engine.respondConfirmation(it, false) },
+                        onDismiss = { navController.popBackStack() },
                     )
                 }
 
@@ -215,6 +260,15 @@ fun MikaNavHost(
 
                 composable(Routes.ACTIVITY) {
                     ActivityScreen(tasks = listOfNotNull(snapshot.task))
+                }
+
+                composable(Routes.ACTIVITY_DETAIL) { backStack ->
+                    val taskId = backStack.arguments?.getString("taskId") ?: ""
+                    ActivityDetailScreen(
+                        taskId = taskId,
+                        task = snapshot.task?.takeIf { it.taskId == taskId },
+                        onBack = { navController.popBackStack() },
+                    )
                 }
 
                 composable(Routes.MODELS) {
@@ -376,10 +430,70 @@ fun MikaNavHost(
                             batteryExempt = false,
                             aapmEnabled = null,
                         ),
-                        onRequestMic = {},
-                        onOpenAccessibility = {},
-                        onOpenNotifications = {},
-                        onContinue = { navController.navigate(Routes.ONBOARDING_COMPLETE) },
+                        onRequestMic = { navController.navigate(Routes.ONBOARDING_MIC) },
+                        onOpenAccessibility = { navController.navigate(Routes.ONBOARDING_ACCESSIBILITY) },
+                        onOpenNotifications = { navController.navigate(Routes.ONBOARDING_NOTIFICATIONS) },
+                        onContinue = { navController.navigate(Routes.ONBOARDING_MODELS) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.ONBOARDING_MIC) {
+                    OnboardingStepScreen(
+                        title = "Microphone",
+                        rationale = "Used for wake word detection and offline voice commands.",
+                        granted = false,
+                        primaryLabel = "Allow Microphone",
+                        onPrimary = {},
+                        onNext = { navController.navigate(Routes.ONBOARDING_ACCESSIBILITY) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.ONBOARDING_ACCESSIBILITY) {
+                    OnboardingStepScreen(
+                        title = "Accessibility",
+                        rationale = stringResource(R.string.a11y_description),
+                        granted = false,
+                        primaryLabel = "Open Accessibility Settings",
+                        onPrimary = {},
+                        onNext = { navController.navigate(Routes.ONBOARDING_NOTIFICATIONS) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.ONBOARDING_NOTIFICATIONS) {
+                    OnboardingStepScreen(
+                        title = "Notifications",
+                        rationale = "Shows a persistent indicator with a Stop button while Mika is active.",
+                        granted = false,
+                        primaryLabel = "Allow Notifications",
+                        onPrimary = {},
+                        onNext = { navController.navigate(Routes.ONBOARDING_BATTERY) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.ONBOARDING_BATTERY) {
+                    OnboardingStepScreen(
+                        title = "Battery Reliability",
+                        rationale = "Exempting Mika from battery optimization prevents the OS from killing background listening.",
+                        granted = false,
+                        primaryLabel = "Open Battery Settings",
+                        onPrimary = {},
+                        onNext = { navController.navigate(Routes.ONBOARDING_MODELS) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.ONBOARDING_MODELS) {
+                    OnboardingStepScreen(
+                        title = "On-Device Models",
+                        rationale = "Mika uses Whistle and Needle 3 locally on your phone.",
+                        granted = snapshot.modelsLoaded >= snapshot.modelsRequired,
+                        primaryLabel = "Manage Models",
+                        onPrimary = { navController.navigate(Routes.MODELS) },
+                        onNext = { navController.navigate(Routes.ONBOARDING_COMPLETE) },
                         onBack = { navController.popBackStack() },
                     )
                 }
@@ -424,7 +538,7 @@ fun MikaNavHost(
                     Routes.ONBOARDING_COMPLETE,
                 )
                 Routes.ALL_37
-                    .filterNot { it in wired }
+                    .filterNot { it in wired || it in setOf(Routes.SPLASH, Routes.ASSISTANT_LISTENING, Routes.ASSISTANT_PROCESSING, Routes.CONFIRMATION, Routes.ACTIVITY_DETAIL, Routes.ONBOARDING_MIC, Routes.ONBOARDING_ACCESSIBILITY, Routes.ONBOARDING_NOTIFICATIONS, Routes.ONBOARDING_BATTERY, Routes.ONBOARDING_MODELS) }
                     .forEach { route ->
                         composable(route) {
                             StubScreen(

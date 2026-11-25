@@ -79,3 +79,4 @@ mod tests {
         assert!(ranked[0].1 > ranked[1].1);
     }
 }
+
