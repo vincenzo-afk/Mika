@@ -52,3 +52,4 @@ object BundledModelInstaller {
         return copied
     }
 }
+

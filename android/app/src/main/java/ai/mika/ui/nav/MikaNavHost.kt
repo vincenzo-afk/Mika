@@ -32,11 +32,14 @@ import ai.mika.ui.screens.activity.ActivityScreen
 import ai.mika.ui.screens.assistant.AssistantScreen
 import ai.mika.ui.screens.diagnostics.AboutScreen
 import ai.mika.ui.screens.diagnostics.DiagnosticsScreen
+import ai.mika.ui.screens.diagnostics.MacroEditorScreen
 import ai.mika.ui.screens.diagnostics.MacrosScreen
 import ai.mika.ui.screens.diagnostics.PerformanceScreen
 import ai.mika.ui.screens.diagnostics.TroubleshootingScreen
 import ai.mika.ui.screens.execution.ExecutionScreen
 import ai.mika.ui.screens.execution.ResultScreen
+import ai.mika.ui.screens.models.ModelDetailScreen
+import ai.mika.ui.screens.models.ModelInstallScreen
 import ai.mika.ui.screens.models.ModelsScreen
 import ai.mika.ui.screens.onboarding.PermissionCenterScreen
 import ai.mika.ui.screens.onboarding.PrivacyIntroScreen
@@ -218,6 +221,26 @@ fun MikaNavHost(
                     ModelsScreen(snapshot = snapshot)
                 }
 
+                composable(Routes.MODEL_DETAIL) { backStack ->
+                    val modelId = backStack.arguments?.getString("modelId") ?: "whistle"
+                    ModelDetailScreen(
+                        modelId = modelId,
+                        onInstallClick = { navController.navigate("models/$modelId/install") },
+                        onVerifyClick = {},
+                        onRemoveClick = {},
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.MODEL_INSTALL) { backStack ->
+                    val modelId = backStack.arguments?.getString("modelId") ?: "whistle"
+                    ModelInstallScreen(
+                        modelId = modelId,
+                        onPickFile = {},
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
                 composable(Routes.SECURITY) {
                     SecurityScreen(
                         mode = snapshot.mode,
@@ -316,6 +339,15 @@ fun MikaNavHost(
                     MacrosScreen(onBack = { navController.popBackStack() })
                 }
 
+                composable(Routes.SETTINGS_MACRO_EDITOR) { backStack ->
+                    val macroId = backStack.arguments?.getString("macroId") ?: "new"
+                    MacroEditorScreen(
+                        macroId = macroId,
+                        onSave = { navController.popBackStack() },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
                 composable(Routes.SETTINGS_ABOUT) {
                     AboutScreen(onBack = { navController.popBackStack() })
                 }
@@ -369,6 +401,8 @@ fun MikaNavHost(
                     Routes.RESULT,
                     Routes.ACTIVITY,
                     Routes.MODELS,
+                    Routes.MODEL_DETAIL,
+                    Routes.MODEL_INSTALL,
                     Routes.SECURITY,
                     Routes.SECURITY_PERMISSIONS,
                     Routes.SECURITY_DENYLIST,
@@ -381,6 +415,7 @@ fun MikaNavHost(
                     Routes.SETTINGS_DIAGNOSTICS,
                     Routes.SETTINGS_PERFORMANCE,
                     Routes.SETTINGS_MACROS,
+                    Routes.SETTINGS_MACRO_EDITOR,
                     Routes.SETTINGS_ABOUT,
                     Routes.SETTINGS_TROUBLESHOOTING,
                     Routes.ONBOARDING_WELCOME,
