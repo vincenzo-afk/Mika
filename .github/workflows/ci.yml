@@ -19,3 +19,4 @@ jobs:
           python-version: "3.12"
       - run: pip install jsonschema
       - run: ./scripts/check.sh
+

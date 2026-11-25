@@ -20,3 +20,4 @@ Pending T0.2 (model weight download & local execution).
 
 ## Versions pinned
 Rust 1.97.1 (MSRV >= 1.85) · UniFFI 0.32.2 · cactus-rs 0.3.0 · NDK r26+ (pending local install) · AGP 8.7+ (pending local install) · Kotlin 2.0+ · Compose BOM (pending Gradle sync) · Hilt (pending Gradle sync)
+

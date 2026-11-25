@@ -20,3 +20,4 @@
 - **Decision:** Adopt all `docs/16` defaults: wake phrase `"hey mika"` (matching `schemas/engine-config.schema.json`), arm64 >= 6 GB RAM, offline-first sideload/F-Droid distribution, no free-form reply generation in v1.
 - **Consequences:** Consistent with `schemas/engine-config.schema.json` and `AGENTS.md` §3 rules 5 and 12.
 - **Alternatives considered:** Customizing wake phrase or adding an LLM; deferred to future ADRs if needed.
+

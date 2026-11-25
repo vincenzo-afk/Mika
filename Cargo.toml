@@ -22,3 +22,4 @@ schemars = "0.8"
 thiserror = "2"
 crossbeam-channel = "0.5"
 uniffi = "0.32.2"
+
