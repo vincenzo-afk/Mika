@@ -34,3 +34,4 @@ class MikaAccessibilityService : AccessibilityService() {
         fun current(): MikaAccessibilityService? = instance.get()
     }
 }
+

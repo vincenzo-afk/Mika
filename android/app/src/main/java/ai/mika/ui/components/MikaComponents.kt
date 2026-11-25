@@ -378,3 +378,4 @@ fun LoadingState(modifier: Modifier = Modifier) {
         CircularProgressIndicator(color = MikaTheme.colors.accent)
     }
 }
+
