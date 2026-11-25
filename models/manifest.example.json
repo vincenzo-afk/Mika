@@ -1,0 +1,52 @@
+{
+  "models": [
+    {
+      "id": "whistle",
+      "file": "whistle.bin",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "bytes": 1,
+      "version": "FILL_IN_PHASE_0",
+      "license": "FILL_IN",
+      "source": "FILL_IN",
+      "required": true,
+      "backend": "cactus",
+      "purpose": "Wake word + speech-to-text"
+    },
+    {
+      "id": "needle-3",
+      "file": "needle3.bin",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "bytes": 1,
+      "version": "FILL_IN_PHASE_0",
+      "license": "FILL_IN",
+      "source": "FILL_IN",
+      "required": true,
+      "backend": "cactus",
+      "purpose": "Tool calling"
+    },
+    {
+      "id": "mirage",
+      "file": "mirage.bin",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "bytes": 1,
+      "version": "FILL_IN_PHASE_0",
+      "license": "FILL_IN",
+      "source": "FILL_IN",
+      "required": false,
+      "backend": "cactus",
+      "purpose": "Visual perception"
+    },
+    {
+      "id": "laya",
+      "file": "laya.onnx",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "bytes": 1,
+      "version": "FILL_IN_PHASE_0",
+      "license": "FILL_IN",
+      "source": "FILL_IN",
+      "required": false,
+      "backend": "ort",
+      "purpose": "Candidate ranking"
+    }
+  ]
+}
