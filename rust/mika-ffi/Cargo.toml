@@ -9,8 +9,11 @@ license.workspace = true
 crate-type = ["cdylib", "lib"]
 name = "mika_ffi"
 
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/uniffi-bindgen.rs"
+
 [dependencies]
 mika-core = { path = "../mika-core" }
-uniffi.workspace = true
+uniffi = { workspace = true, features = ["cli"] }
 thiserror.workspace = true
-

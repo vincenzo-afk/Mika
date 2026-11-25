@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mika</string>
+    <string name="a11y_description">Mika reads on-screen elements locally to perform actions you request. Nothing leaves your device.</string>
+    <string name="status_unavailable">Unavailable</string>
+    <string name="not_implemented_stub">Not implemented</string>
+    <string name="stop_action">Stop</string>
+    <string name="approve_action">Approve</string>
+    <string name="reject_action">Reject</string>
+</resources>

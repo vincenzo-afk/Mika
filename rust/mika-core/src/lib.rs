@@ -2,6 +2,7 @@
 //! Mika cognitive core: orchestrator, router, policy, traces, macros, metrics.
 
 pub mod config;
+pub mod engine;
 pub mod error;
 pub mod events;
 pub mod macros;
@@ -13,10 +14,17 @@ pub mod state;
 pub mod trace;
 
 pub use config::{BackendPref, ConfigApplyResult, ConfirmPrefs, EngineConfig, VisionMode};
+pub use engine::{
+    Actuator, AppCatalog, AppInfo, DeviceInfo, DiagnosticsReport, EngineListener, HostCallbacks,
+    MikaEngine, Observer, PolicyView, Speaker,
+};
 pub use error::{ErrorCatalogEntry, ErrorCode, MikaError};
 pub use events::{EngineEvent, TaskSummary, WarningCode};
 pub use macros::{validate_macro, MacroDef, MacroValidation, OnFailure, ValidationIssue};
 pub use metrics::{LatencyHistogram, MetricsCollector, MetricsSnapshot, StageStats};
+pub use mika_actions::{ActionResult, LoweredAction};
+pub use mika_models::Screenshot;
+pub use mika_pruner::RawUiTree;
 pub use orchestrator::{Effect, Orchestrator, OrchestratorEvent};
 pub use policy::{redact_text_for_trace, validate_action, Decision, PolicyContext};
 pub use router::{normalize, route_command, Route};
