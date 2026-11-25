@@ -16,7 +16,7 @@ pub mod trace;
 pub use config::{BackendPref, ConfigApplyResult, ConfirmPrefs, EngineConfig, VisionMode};
 pub use engine::{
     Actuator, AppCatalog, AppInfo, DeviceInfo, DiagnosticsReport, EngineListener, HostCallbacks,
-    MikaEngine, Observer, PolicyView, Speaker,
+    MikaEngine, ModelSuite, Observer, PolicyView, Speaker,
 };
 pub use error::{ErrorCatalogEntry, ErrorCode, MikaError};
 pub use events::{EngineEvent, TaskSummary, WarningCode};

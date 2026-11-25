@@ -4,8 +4,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use mika_actions::{ActionResult, LoweredAction};
-use mika_models::{ModelId, ModelManager, ModelManifest, ModelStatus, Screenshot};
+use mika_actions::{Action, ActionResult, LoweredAction, ToolCall};
+use mika_models::{
+    HistoryEntry, JudgeCandidate, JudgeModel, JudgeRequest, ModelId, ModelManager, ModelManifest,
+    ModelStatus, PlanRequest, Screenshot, SpeechEvent, SpeechModel, ToolModel, VisionModel,
+};
 use mika_pruner::{prune, RawUiTree};
 use serde::{Deserialize, Serialize};
 
@@ -103,6 +106,15 @@ pub struct HostCallbacks {
     pub device: Arc<dyn DeviceInfo>,
 }
 
+/// Optional on-device model trait implementations attached to `MikaEngine`.
+#[derive(Default)]
+pub struct ModelSuite {
+    pub speech: Option<Box<dyn SpeechModel>>,
+    pub vision: Option<Box<dyn VisionModel>>,
+    pub tool: Option<Box<dyn ToolModel>>,
+    pub judge: Option<Box<dyn JudgeModel>>,
+}
+
 struct EngineInner {
     cfg: EngineConfig,
     status: EngineStatus,
@@ -110,7 +122,9 @@ struct EngineInner {
     orch: Orchestrator,
     traces: TraceStore,
     models: ModelManager,
+    suite: ModelSuite,
     metrics: MetricsCollector,
+    input_level: Option<f32>,
     seq: u64,
     last_error: Option<ErrorCode>,
     started_at: Instant,
@@ -125,9 +139,18 @@ pub struct MikaEngine {
 impl MikaEngine {
     /// Initializes `MikaEngine`, computing initial `OperatingMode` and emitting `Ready`.
     pub fn new(cfg: EngineConfig, host: HostCallbacks) -> Result<Arc<Self>, MikaError> {
+        Self::with_models(cfg, host, ModelSuite::default())
+    }
+
+    /// Initializes `MikaEngine` with explicit `ModelSuite` trait implementations.
+    pub fn with_models(
+        cfg: EngineConfig,
+        host: HostCallbacks,
+        suite: ModelSuite,
+    ) -> Result<Arc<Self>, MikaError> {
         let traces = TraceStore::new(&cfg.traces_dir)?;
         let models = ModelManager::new(&cfg.models_dir, ModelManifest::default());
-        let mode = compute_operating_mode(&host, &models);
+        let mode = compute_operating_mode(&host, &models, suite.tool.is_some());
         let orch = Orchestrator::new(cfg.clone());
 
         let inner = EngineInner {
@@ -137,7 +160,9 @@ impl MikaEngine {
             orch,
             traces,
             models,
+            suite,
             metrics: MetricsCollector::default(),
+            input_level: None,
             seq: 1,
             last_error: None,
             started_at: Instant::now(),
@@ -187,16 +212,33 @@ impl MikaEngine {
         let snap = {
             let mut guard = self.inner.lock().expect("engine mutex");
             guard.status = EngineStatus::Ready;
-            guard.mode = compute_operating_mode(&self.host, &guard.models);
+            let has_tool = guard.suite.tool.is_some();
+            guard.mode = compute_operating_mode(&self.host, &guard.models, has_tool);
             guard.seq += 1;
             build_snapshot(&guard)
         };
         self.host.listener.on_snapshot(snap);
     }
 
-    /// Non-blocking audio push hook (real Whistle integration wired in T2.10/T6.1).
-    pub fn push_audio(&self, _pcm16_mono_16k: Vec<i16>) {
-        // Intentionally non-blocking; Whistle ring buffer attaches here.
+    /// Feeds a 20 ms PCM16 audio frame into `SpeechModel` (Whistle) if attached.
+    pub fn push_audio(&self, pcm16_mono_16k: Vec<i16>) {
+        let event = {
+            let mut guard = self.inner.lock().expect("engine mutex");
+            let Some(ref mut speech) = guard.suite.speech else {
+                return;
+            };
+            let ev = speech.feed(&pcm16_mono_16k);
+            if let SpeechEvent::Level(lvl) = ev {
+                guard.input_level = Some(lvl.clamp(0.0, 1.0));
+            }
+            ev
+        };
+
+        match event {
+            SpeechEvent::WakeWord => self.dispatch_event(OrchestratorEvent::Wake),
+            SpeechEvent::Final(text) => self.dispatch_event(OrchestratorEvent::Transcript(text)),
+            SpeechEvent::Partial(_) | SpeechEvent::Silence | SpeechEvent::Level(_) => {}
+        }
     }
 
     pub fn start_listening(&self) {
@@ -442,10 +484,153 @@ impl MikaEngine {
                                 .on_event(EngineEvent::TaskFinished(summary));
                         }
                     }
-                    Effect::StartListening
-                    | Effect::CaptureShot
-                    | Effect::RunVision
-                    | Effect::RunNeedle => {}
+                    Effect::CaptureShot => match self.host.observer.capture_screenshot() {
+                        Ok(shot) => {
+                            let res = {
+                                let mut guard = self.inner.lock().expect("engine mutex");
+                                if let Some(ref mut vision) = guard.suite.vision {
+                                    let t0 = Instant::now();
+                                    let analyzed = vision.analyze(&shot);
+                                    let ms = t0.elapsed().as_millis() as u32;
+                                    guard.metrics.vision.record(ms);
+                                    Some(analyzed)
+                                } else {
+                                    None
+                                }
+                            };
+                            match res {
+                                Some(Ok(v)) => queue.push(OrchestratorEvent::Vision(v)),
+                                _ => queue.push(OrchestratorEvent::Vision(
+                                    mika_models::VisionContext {
+                                        width: shot.width,
+                                        height: shot.height,
+                                        texts: Vec::new(),
+                                        objects: Vec::new(),
+                                        relations: Vec::new(),
+                                    },
+                                )),
+                            }
+                        }
+                        Err(_) => {
+                            // Secure window or unavailable screenshot -> fall back to tree-only planning.
+                            queue.push(OrchestratorEvent::Vision(mika_models::VisionContext {
+                                width: 0,
+                                height: 0,
+                                texts: Vec::new(),
+                                objects: Vec::new(),
+                                relations: Vec::new(),
+                            }));
+                        }
+                    },
+                    Effect::RunVision => {}
+                    Effect::RunNeedle => {
+                        let plan_res = {
+                            let mut guard = self.inner.lock().expect("engine mutex");
+                            let goal = guard
+                                .orch
+                                .task()
+                                .map(|t| t.command.clone())
+                                .unwrap_or_default();
+                            let screen_text = guard
+                                .orch
+                                .current_screen()
+                                .map(|s| s.to_prompt_text())
+                                .unwrap_or_default();
+                            let vision = guard.orch.last_vision().cloned();
+                            let history: Vec<HistoryEntry> = guard
+                                .orch
+                                .task()
+                                .map(|t| {
+                                    t.steps
+                                        .iter()
+                                        .map(|s| HistoryEntry {
+                                            action: s.title.clone(),
+                                            args: String::new(),
+                                            result: format!("{:?}", s.status),
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+
+                            let req = PlanRequest {
+                                goal: goal.clone(),
+                                screen: screen_text,
+                                vision,
+                                history,
+                                tools_json: "[]".into(),
+                            };
+
+                            if let Some(ref mut tool) = guard.suite.tool {
+                                let t0 = Instant::now();
+                                let res = tool.plan(&req);
+                                let ms = t0.elapsed().as_millis() as u32;
+                                guard.metrics.needle.record(ms);
+
+                                // Optional Laya judge refinement if confidence is low.
+                                if let Ok(mut tc) = res {
+                                    if guard.cfg.judge_enabled
+                                        && tc.confidence < guard.cfg.judge_threshold
+                                        && matches!(tc.action, Action::TapElement { .. })
+                                    {
+                                        let candidates: Vec<JudgeCandidate> = guard
+                                            .orch
+                                            .current_screen()
+                                            .map(|s| {
+                                                s.nodes
+                                                    .iter()
+                                                    .filter(|n| n.flags.is_interactive())
+                                                    .map(|n| JudgeCandidate {
+                                                        id: n.id,
+                                                        label: n.label.clone(),
+                                                        context: n.role.to_string(),
+                                                    })
+                                                    .collect()
+                                            })
+                                            .unwrap_or_default();
+                                        if !candidates.is_empty() {
+                                            if let Some(ref mut judge) = guard.suite.judge {
+                                                let t_j = Instant::now();
+                                                if let Ok(ranked) =
+                                                    judge.rank(&JudgeRequest { goal, candidates })
+                                                {
+                                                    let j_ms = t_j.elapsed().as_millis() as u32;
+                                                    guard.metrics.judge.record(j_ms);
+                                                    if let Some(&(best_id, best_score)) =
+                                                        ranked.first()
+                                                    {
+                                                        if best_score > 0.0 {
+                                                            tc.action = Action::TapElement {
+                                                                id: Some(best_id),
+                                                                text: None,
+                                                            };
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Ok(tc)
+                                } else {
+                                    res
+                                }
+                            } else {
+                                Err(mika_models::ModelError::Missing(ModelId::Needle3))
+                            }
+                        };
+
+                        match plan_res {
+                            Ok(tc) => queue.push(OrchestratorEvent::Plan(tc)),
+                            Err(mika_models::ModelError::Missing(_)) => {
+                                queue.push(OrchestratorEvent::PlanFailed(ErrorCode::ModelMissing))
+                            }
+                            Err(mika_models::ModelError::ParseError(_)) => {
+                                queue.push(OrchestratorEvent::PlanFailed(ErrorCode::PlanParseError))
+                            }
+                            Err(_) => queue
+                                .push(OrchestratorEvent::PlanFailed(ErrorCode::ModelInferFailed)),
+                        }
+                    }
+                    Effect::StartListening => {}
                 }
             }
         }
@@ -524,16 +709,21 @@ fn lower_action(
     })
 }
 
-fn compute_operating_mode(host: &HostCallbacks, models: &ModelManager) -> OperatingMode {
+fn compute_operating_mode(
+    host: &HostCallbacks,
+    models: &ModelManager,
+    has_tool_model: bool,
+) -> OperatingMode {
     if !host.device.a11y_connected() {
         return OperatingMode::VoiceOnly;
     }
     if host.device.aapm_enabled() == Some(true) {
         return OperatingMode::Deterministic;
     }
-    let needle_loaded = models
-        .status(ModelId::Needle3)
-        .is_some_and(|s| s.state == mika_models::ModelState::Loaded);
+    let needle_loaded = has_tool_model
+        || models
+            .status(ModelId::Needle3)
+            .is_some_and(|s| s.state == mika_models::ModelState::Loaded);
     if needle_loaded {
         OperatingMode::Full
     } else {
@@ -557,7 +747,7 @@ fn build_snapshot(inner: &EngineInner) -> EngineSnapshot {
             inner.orch.state(),
             EngineState::WakeDetected | EngineState::Listening
         ),
-        input_level: None,
+        input_level: inner.input_level,
         models_loaded,
         models_required: 2,
         confirmation: inner.orch.confirmation().cloned(),
@@ -690,5 +880,155 @@ mod tests {
         assert_eq!(snap.state, EngineState::Completed);
         assert_eq!(engine.metrics().tasks_completed, 1);
         assert!(!host_impl.snapshots.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn all_four_models_cowork_end_to_end_with_confirmation() {
+        use mika_models::mock::{MockSpeechModel, MockToolModel, MockVisionModel};
+        use mika_models::{HeuristicJudgeModel, VisionContext};
+        use mika_pruner::RawNode;
+
+        struct ChatObserver;
+        impl Observer for ChatObserver {
+            fn capture_ui(&self) -> Result<RawUiTree, MikaError> {
+                Ok(RawUiTree {
+                    nodes: vec![
+                        RawNode {
+                            idx: 1,
+                            parent: 0,
+                            class_name: "android.widget.Button".into(),
+                            package: "com.example.chat".into(),
+                            text: Some("Cancel".into()),
+                            content_desc: None,
+                            hint: None,
+                            view_id: None,
+                            bounds: [100, 2000, 300, 2100],
+                            clickable: true,
+                            long_clickable: false,
+                            scrollable: false,
+                            editable: false,
+                            checkable: false,
+                            checked: false,
+                            enabled: true,
+                            focused: false,
+                            visible: true,
+                            password: false,
+                        },
+                        RawNode {
+                            idx: 2,
+                            parent: 0,
+                            class_name: "android.widget.Button".into(),
+                            package: "com.example.chat".into(),
+                            text: Some("Send message".into()),
+                            content_desc: None,
+                            hint: None,
+                            view_id: None,
+                            bounds: [800, 2000, 1000, 2100],
+                            clickable: true,
+                            long_clickable: false,
+                            scrollable: false,
+                            editable: false,
+                            checkable: false,
+                            checked: false,
+                            enabled: true,
+                            focused: false,
+                            visible: true,
+                            password: false,
+                        },
+                    ],
+                    screen_w: 1080,
+                    screen_h: 2400,
+                    package: "com.example.chat".into(),
+                    ts_ms: 1,
+                })
+            }
+            fn capture_screenshot(&self) -> Result<Screenshot, MikaError> {
+                Ok(Screenshot {
+                    width: 1080,
+                    height: 2400,
+                    format: ImageFormat::Png,
+                    bytes: vec![1, 2, 3],
+                })
+            }
+            fn foreground_package(&self) -> String {
+                "com.example.chat".into()
+            }
+        }
+
+        let host_impl = DummyHost::new();
+        let callbacks = HostCallbacks {
+            observer: Arc::new(ChatObserver),
+            actuator: host_impl.clone(),
+            speaker: host_impl.clone(),
+            listener: host_impl.clone(),
+            apps: host_impl.clone(),
+            device: host_impl.clone(),
+        };
+
+        let speech = MockSpeechModel::new([
+            SpeechEvent::WakeWord,
+            SpeechEvent::Final("send message to Sam".into()),
+        ]);
+        let vision = MockVisionModel::new([Ok(VisionContext {
+            width: 1080,
+            height: 2400,
+            texts: vec![],
+            objects: vec![],
+            relations: vec![],
+        })]);
+        // Needle emits low-confidence TapElement(id=1 "Cancel"); Laya heuristic judge should
+        // re-rank to id=2 ("Send message")!
+        let tool = MockToolModel::new([
+            Ok(ToolCall {
+                action: Action::TapElement {
+                    id: Some(1),
+                    text: None,
+                },
+                confidence: 0.4,
+                reason: Some("uncertain".into()),
+            }),
+            Ok(ToolCall::new(Action::Done {
+                summary: "Message sent".into(),
+            })),
+        ]);
+        let judge = HeuristicJudgeModel;
+
+        let suite = ModelSuite {
+            speech: Some(Box::new(speech)),
+            vision: Some(Box::new(vision)),
+            tool: Some(Box::new(tool)),
+            judge: Some(Box::new(judge)),
+        };
+
+        let cfg = EngineConfig {
+            judge_enabled: true,
+            judge_threshold: 0.6,
+            ..Default::default()
+        };
+
+        let engine = MikaEngine::with_models(cfg, callbacks, suite).unwrap();
+        assert_eq!(engine.snapshot().mode, OperatingMode::Full);
+
+        // 1. Wake word frame -> WakeDetected
+        engine.push_audio(vec![0; 320]);
+        assert_eq!(engine.snapshot().state, EngineState::WakeDetected);
+
+        // 2. Spoken command -> Pruner -> Mirage -> Needle -> Laya -> Policy Confirm
+        engine.push_audio(vec![0; 320]);
+        let snap = engine.snapshot();
+        assert_eq!(snap.state, EngineState::AwaitingConfirmation);
+        let conf = snap.confirmation.expect("confirmation view");
+        assert!(conf.action_text.contains("Send message"));
+
+        // 3. User approves -> Actuator -> Done -> Completed
+        engine.respond_confirmation(conf.request_id, true);
+        let final_snap = engine.snapshot();
+        assert_eq!(final_snap.state, EngineState::Completed);
+        let metrics = engine.metrics();
+        assert_eq!(metrics.tasks_completed, 1);
+        assert_eq!(metrics.vision.count, 1);
+        assert_eq!(metrics.needle.count, 2);
+        assert_eq!(metrics.judge.count, 1);
+        assert_eq!(metrics.action.count, 1);
     }
 }

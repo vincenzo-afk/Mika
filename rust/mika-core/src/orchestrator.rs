@@ -136,6 +136,14 @@ impl Orchestrator {
         self.task.as_ref()
     }
 
+    pub fn current_screen(&self) -> Option<&PrunedScreen> {
+        self.current_screen.as_ref()
+    }
+
+    pub fn last_vision(&self) -> Option<&VisionContext> {
+        self.last_vision.as_ref()
+    }
+
     pub fn confirmation(&self) -> Option<&ConfirmationView> {
         self.confirmation.as_ref()
     }
@@ -235,8 +243,22 @@ impl Orchestrator {
                 if self.verifying_after_action {
                     self.verifying_after_action = false;
                 }
+                let interactive_count = screen
+                    .nodes
+                    .iter()
+                    .filter(|n| n.flags.is_interactive())
+                    .count();
+                let needs_vision = match self.cfg.vision_mode {
+                    crate::config::VisionMode::Always => true,
+                    crate::config::VisionMode::Never => false,
+                    crate::config::VisionMode::Auto => interactive_count < 3,
+                };
                 self.state = EngineState::Planning;
-                fx.push(Effect::RunNeedle);
+                if needs_vision {
+                    fx.push(Effect::CaptureShot);
+                } else {
+                    fx.push(Effect::RunNeedle);
+                }
             }
             (EngineState::Planning, OrchestratorEvent::Vision(v)) => {
                 self.last_vision = Some(v);
