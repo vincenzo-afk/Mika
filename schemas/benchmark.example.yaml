@@ -1,0 +1,26 @@
+# 30-task benchmark (fill remaining tasks to 30 in Phase 6). success: checks run via adb/UI assertions.
+version: 1
+tasks:
+  - id: F01
+    group: fast_path
+    goal: "open settings"
+    start: home
+    success: {foreground_package: com.android.settings}
+  - id: F02
+    group: fast_path
+    goal: "turn on flashlight"
+    success: {torch: on}
+  - id: M01
+    group: multi_step
+    goal: "open settings and search for battery"
+    success: {text_visible: "Battery"}
+  - id: M02
+    group: multi_step
+    goal: "send 'on my way' to Test Contact"
+    requires_confirmation: true
+    success: {message_sent_to_test_chat: true}
+  - id: V01
+    group: visual
+    goal: "tap the icon-only play button"
+    fixture_app: MikaTestApp/visual_buttons
+    success: {test_app_event: play_tapped}

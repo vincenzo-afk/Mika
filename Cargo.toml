@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "rust/mika-actions",
+    "rust/mika-pruner",
+    "rust/mika-models",
+    "rust/mika-core",
+    "rust/mika-ffi",
+    "rust/mika-cli",
+]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "0.8"
+thiserror = "2"
+crossbeam-channel = "0.5"
+uniffi = "0.32.2"

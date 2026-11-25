@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mika.local/schemas/engine-config.schema.json",
+  "title": "EngineConfig",
+  "version": 1,
+  "type": "object",
+  "properties": {
+    "wake_enabled": {
+      "type": "boolean",
+      "default": true
+    },
+    "wake_sensitivity": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0.5
+    },
+    "wake_phrase": {
+      "type": "string",
+      "default": "hey mika"
+    },
+    "spoken_responses": {
+      "type": "boolean",
+      "default": true
+    },
+    "earcon": {
+      "type": "boolean",
+      "default": true
+    },
+    "vision_mode": {
+      "enum": [
+        "auto",
+        "always",
+        "never"
+      ],
+      "default": "auto"
+    },
+    "judge_enabled": {
+      "type": "boolean",
+      "default": false
+    },
+    "judge_threshold": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0.6
+    },
+    "backend_pref": {
+      "enum": [
+        "auto",
+        "gpu",
+        "cpu"
+      ],
+      "default": "auto"
+    },
+    "lazy_load_models": {
+      "type": "boolean",
+      "default": false
+    },
+    "max_steps": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 30,
+      "default": 15
+    },
+    "step_timeout_ms": {
+      "type": "integer",
+      "minimum": 3000,
+      "maximum": 20000,
+      "default": 8000
+    },
+    "task_timeout_ms": {
+      "type": "integer",
+      "minimum": 30000,
+      "maximum": 300000,
+      "default": 90000
+    },
+    "confirmation_timeout_ms": {
+      "type": "integer",
+      "default": 30000
+    },
+    "loop_detection": {
+      "type": "boolean",
+      "default": true
+    },
+    "retry_max": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2,
+      "default": 1
+    },
+    "confirm": {
+      "type": "object",
+      "properties": {
+        "send": {
+          "type": "boolean",
+          "default": true
+        },
+        "payment": {
+          "type": "boolean",
+          "default": true
+        },
+        "delete": {
+          "type": "boolean",
+          "default": true
+        },
+        "uninstall": {
+          "type": "boolean",
+          "default": true
+        },
+        "password": {
+          "type": "boolean",
+          "default": true
+        },
+        "permission": {
+          "type": "boolean",
+          "default": true
+        },
+        "public_post": {
+          "type": "boolean",
+          "default": true
+        },
+        "financial_app": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "locked_categories": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "send",
+          "payment",
+          "delete",
+          "uninstall",
+          "password",
+          "permission",
+          "public_post",
+          "financial_app"
+        ]
+      },
+      "default": [
+        "payment",
+        "uninstall",
+        "password",
+        "permission",
+        "financial_app"
+      ]
+    },
+    "app_denylist": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "trace_enabled": {
+      "type": "boolean",
+      "default": true
+    },
+    "trace_retention_days": {
+      "type": "integer",
+      "enum": [
+        0,
+        7,
+        30,
+        90
+      ],
+      "default": 30
+    },
+    "redact_text": {
+      "type": "boolean",
+      "default": true
+    },
+    "debug_logging": {
+      "type": "boolean",
+      "default": false
+    }
+  }
+}

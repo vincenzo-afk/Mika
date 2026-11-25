@@ -1,0 +1,11 @@
+[package]
+name = "mika-pruner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+mika-actions = { path = "../mika-actions" }
+serde.workspace = true
+thiserror.workspace = true

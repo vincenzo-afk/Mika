@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mika.local/schemas/model-manifest.schema.json",
+  "title": "ModelManifest",
+  "version": 1,
+  "type": "object",
+  "required": [
+    "models"
+  ],
+  "properties": {
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "file",
+          "sha256",
+          "bytes",
+          "version",
+          "license",
+          "source",
+          "required"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "whistle",
+              "needle-3",
+              "mirage",
+              "laya"
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "version": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "backend": {
+            "enum": [
+              "cactus",
+              "ort",
+              "other"
+            ]
+          },
+          "purpose": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

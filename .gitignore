@@ -1,0 +1,31 @@
+# Rust
+/target/
+**/*.rs.bk
+Cargo.lock
+
+# Android / Gradle
+/android/.gradle/
+/android/build/
+/android/*/build/
+/android/local.properties
+/android/.idea/
+/android/app/src/main/jniLibs/
+/android/app/src/main/java/ai/mika/engine/bridge/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Models & local runtime data
+/models/*.bin
+/models/*.gguf
+/models/*.onnx
+/models/*.cactus
+/models/incoming/
+/bench/results.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/

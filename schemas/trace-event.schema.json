@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mika.local/schemas/trace-event.schema.json",
+  "title": "TraceEvent",
+  "version": 1,
+  "type": "object",
+  "required": [
+    "v",
+    "task_id",
+    "seq",
+    "ts_ms",
+    "kind",
+    "data"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "ts_ms": {
+      "type": "integer"
+    },
+    "kind": {
+      "enum": [
+        "task_started",
+        "transcript",
+        "route",
+        "state",
+        "screen_observed",
+        "vision_result",
+        "model_call",
+        "tool_call",
+        "policy_decision",
+        "confirmation",
+        "action_result",
+        "verification",
+        "mode_changed",
+        "config_changed",
+        "warning",
+        "task_finished"
+      ]
+    },
+    "data": {
+      "type": "object"
+    }
+  }
+}

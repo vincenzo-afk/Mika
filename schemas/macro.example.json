@@ -1,0 +1,33 @@
+{
+  "id": "study-mode",
+  "name": "Study Mode",
+  "description": "Focus setup",
+  "enabled": true,
+  "aliases": [
+    "study mode",
+    "start studying"
+  ],
+  "on_failure": "stop",
+  "actions": [
+    {
+      "function": "set_toggle",
+      "args": {
+        "setting": "dnd",
+        "on": true
+      }
+    },
+    {
+      "function": "set_toggle",
+      "args": {
+        "setting": "brightness",
+        "level": 40
+      }
+    },
+    {
+      "function": "open_app",
+      "args": {
+        "name": "Notes"
+      }
+    }
+  ]
+}

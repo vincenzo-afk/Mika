@@ -1,0 +1,15 @@
+[package]
+name = "mika-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "mika_ffi"
+
+[dependencies]
+mika-core = { path = "../mika-core" }
+uniffi.workspace = true
+thiserror.workspace = true
