@@ -203,17 +203,26 @@ struct KeptNode {
 pub fn prune(tree: &RawUiTree) -> PrunedScreen {
     let w = tree.screen_w.max(1);
     let h = tree.screen_h.max(1);
+    let n_raw = tree.nodes.len();
 
-    // Index raw nodes by idx for parent lookup.
-    let raw_by_idx: HashMap<u32, &RawNode> = tree.nodes.iter().map(|n| (n.idx, n)).collect();
-    let mut children_of: HashMap<i32, Vec<u32>> = HashMap::new();
-    for n in &tree.nodes {
-        children_of.entry(n.parent).or_default().push(n.idx);
-    }
+    // Fast dense lookup table when `raw.idx` fits in `0..n_raw`, with HashMap fallback for sparse IDs.
+    let is_dense = tree
+        .nodes
+        .iter()
+        .enumerate()
+        .all(|(i, n)| n.idx as usize == i);
+    let sparse_by_idx: HashMap<u32, usize> = if is_dense {
+        HashMap::new()
+    } else {
+        tree.nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.idx, i))
+            .collect()
+    };
 
     // Step 1 & 2: filter visible, non-zero, on-screen, and meaningful nodes.
-    let mut kept: Vec<KeptNode> = Vec::new();
-    let mut kept_indices: HashSet<u32> = HashSet::new();
+    let mut kept: Vec<KeptNode> = Vec::with_capacity(n_raw.min(MAX_PRUNED_NODES * 2));
     let mut has_scrollable = false;
 
     for n in &tree.nodes {
@@ -256,7 +265,6 @@ pub fn prune(tree: &RawUiTree) -> PrunedScreen {
         }
 
         let role = infer_role(n, &flags);
-        kept_indices.insert(n.idx);
         kept.push(KeptNode {
             idx: n.idx,
             label: raw_label,
@@ -268,34 +276,43 @@ pub fn prune(tree: &RawUiTree) -> PrunedScreen {
     }
 
     // Step 4: merge non-interactive text node into direct clickable parent without own label.
-    let mut merged_into_parent: HashMap<u32, Vec<String>> = HashMap::new();
-    let mut drop_children: HashSet<u32> = HashSet::new();
     let parent_is_clickable_empty: HashSet<u32> = kept
         .iter()
         .filter(|k| k.flags.clickable && k.label.is_empty())
         .map(|k| k.idx)
         .collect();
 
-    for k in &kept {
-        if !k.flags.is_interactive() && !k.label.is_empty() {
-            if let Some(raw) = raw_by_idx.get(&k.idx) {
-                if raw.parent >= 0 {
-                    let p_idx = raw.parent as u32;
-                    if parent_is_clickable_empty.contains(&p_idx) {
-                        merged_into_parent
-                            .entry(p_idx)
-                            .or_default()
-                            .push(k.label.clone());
-                        drop_children.insert(k.idx);
+    let mut merged_into_parent: HashMap<u32, Vec<String>> =
+        HashMap::with_capacity(parent_is_clickable_empty.len());
+    let mut drop_children: HashSet<u32> = HashSet::new();
+
+    if !parent_is_clickable_empty.is_empty() {
+        for k in &kept {
+            if !k.flags.is_interactive() && !k.label.is_empty() {
+                let raw_pos = if is_dense {
+                    Some(k.idx as usize)
+                } else {
+                    sparse_by_idx.get(&k.idx).copied()
+                };
+                if let Some(raw) = raw_pos.and_then(|pos| tree.nodes.get(pos)) {
+                    if raw.parent >= 0 {
+                        let p_idx = raw.parent as u32;
+                        if parent_is_clickable_empty.contains(&p_idx) {
+                            merged_into_parent
+                                .entry(p_idx)
+                                .or_default()
+                                .push(k.label.clone());
+                            drop_children.insert(k.idx);
+                        }
                     }
                 }
             }
         }
     }
 
-    // Apply merged labels and drop consumed children, also deduplicate (label, bounds).
-    let mut seen_dedup: HashSet<(String, [i32; 4])> = HashSet::new();
-    let mut candidates: Vec<PNode> = Vec::new();
+    // Apply merged labels and drop consumed children, deduplicating by (label, bounds) hash.
+    let mut seen_dedup: HashSet<u64> = HashSet::with_capacity(kept.len());
+    let mut candidates: Vec<PNode> = Vec::with_capacity(kept.len().min(MAX_PRUNED_NODES));
 
     for k in kept {
         if drop_children.contains(&k.idx) {
@@ -313,8 +330,8 @@ pub fn prune(tree: &RawUiTree) -> PrunedScreen {
         // Step 8a: truncate label to 80 chars.
         let label = truncate_chars(&label, MAX_LABEL_CHARS);
 
-        // Step 5: deduplicate identical (label, bounds).
-        if !seen_dedup.insert((label.clone(), k.bounds)) {
+        // Step 5: deduplicate identical (label, bounds) via 64-bit hash (no String clone).
+        if !seen_dedup.insert(dedup_hash(&label, k.bounds)) {
             continue;
         }
 
@@ -407,6 +424,21 @@ fn infer_role(n: &RawNode, flags: &Flags) -> Role {
     } else {
         Role::Other
     }
+}
+
+fn dedup_hash(label: &str, bounds: [i32; 4]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in label.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    for coord in bounds {
+        for b in coord.to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+    h
 }
 
 /// Deterministic 64-bit FNV-1a hash of package + node ids, labels, and bounds quantized to 8px.
