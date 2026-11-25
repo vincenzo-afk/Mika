@@ -40,3 +40,4 @@ class AppCatalog @Inject constructor(
             ?: apps.firstOrNull { it.label.lowercase().contains(q) }
     }
 }
+

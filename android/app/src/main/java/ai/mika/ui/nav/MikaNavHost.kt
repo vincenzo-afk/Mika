@@ -22,11 +22,19 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import ai.mika.R
+import ai.mika.data.SettingsState
+import ai.mika.device.DeviceMetricsSnapshot
 import ai.mika.device.PermissionStatus
+import ai.mika.engine.ConfirmCategoryUi
 import ai.mika.engine.EngineRepository
 import ai.mika.engine.EngineStateUi
 import ai.mika.ui.screens.activity.ActivityScreen
 import ai.mika.ui.screens.assistant.AssistantScreen
+import ai.mika.ui.screens.diagnostics.AboutScreen
+import ai.mika.ui.screens.diagnostics.DiagnosticsScreen
+import ai.mika.ui.screens.diagnostics.MacrosScreen
+import ai.mika.ui.screens.diagnostics.PerformanceScreen
+import ai.mika.ui.screens.diagnostics.TroubleshootingScreen
 import ai.mika.ui.screens.execution.ExecutionScreen
 import ai.mika.ui.screens.execution.ResultScreen
 import ai.mika.ui.screens.models.ModelsScreen
@@ -34,8 +42,15 @@ import ai.mika.ui.screens.onboarding.PermissionCenterScreen
 import ai.mika.ui.screens.onboarding.PrivacyIntroScreen
 import ai.mika.ui.screens.onboarding.SetupCompleteScreen
 import ai.mika.ui.screens.onboarding.WelcomeScreen
+import ai.mika.ui.screens.security.ConfirmationPrefsScreen
+import ai.mika.ui.screens.security.DenylistScreen
+import ai.mika.ui.screens.security.PermissionDetailsScreen
 import ai.mika.ui.screens.security.SecurityScreen
+import ai.mika.ui.screens.settings.AiSettingsScreen
+import ai.mika.ui.screens.settings.AutomationSettingsScreen
+import ai.mika.ui.screens.settings.PrivacySettingsScreen
 import ai.mika.ui.screens.settings.SettingsScreen
+import ai.mika.ui.screens.settings.VoiceSettingsScreen
 import ai.mika.ui.components.ConfirmCard
 import ai.mika.ui.components.MicButton
 import ai.mika.ui.components.MikaBottomBar
@@ -221,6 +236,94 @@ fun MikaNavHost(
                     SettingsScreen(onNavigate = { route -> navController.navigate(route) })
                 }
 
+                composable(Routes.SECURITY_PERMISSIONS) {
+                    PermissionDetailsScreen(
+                        perms = PermissionStatus(false, false, false, false, null),
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.SECURITY_DENYLIST) {
+                    DenylistScreen(
+                        lockedPackages = listOf("ai.mika.assistant"),
+                        defaultPackages = emptyList(),
+                        userPackages = emptyList(),
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.SECURITY_CONFIRMATIONS) {
+                    ConfirmationPrefsScreen(
+                        prefs = emptyMap(),
+                        locked = setOf(
+                            ConfirmCategoryUi.Payment,
+                            ConfirmCategoryUi.Uninstall,
+                            ConfirmCategoryUi.Password,
+                            ConfirmCategoryUi.Permission,
+                            ConfirmCategoryUi.FinancialApp,
+                        ),
+                        onToggle = { _, _ -> },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.SETTINGS_VOICE) {
+                    VoiceSettingsScreen(
+                        state = SettingsState(),
+                        onWakeChanged = {},
+                        onSpokenChanged = {},
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.SETTINGS_AI) {
+                    AiSettingsScreen(
+                        state = SettingsState(),
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.SETTINGS_AUTOMATION) {
+                    AutomationSettingsScreen(
+                        state = SettingsState(),
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.SETTINGS_PRIVACY) {
+                    PrivacySettingsScreen(
+                        state = SettingsState(),
+                        onRedactChanged = {},
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.SETTINGS_DIAGNOSTICS) {
+                    DiagnosticsScreen(
+                        snapshot = snapshot,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.SETTINGS_PERFORMANCE) {
+                    PerformanceScreen(
+                        metrics = DeviceMetricsSnapshot(null, null, null),
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.SETTINGS_MACROS) {
+                    MacrosScreen(onBack = { navController.popBackStack() })
+                }
+
+                composable(Routes.SETTINGS_ABOUT) {
+                    AboutScreen(onBack = { navController.popBackStack() })
+                }
+
+                composable(Routes.SETTINGS_TROUBLESHOOTING) {
+                    TroubleshootingScreen(onBack = { navController.popBackStack() })
+                }
+
                 composable(Routes.ONBOARDING_WELCOME) {
                     WelcomeScreen(onNext = { navController.navigate(Routes.ONBOARDING_PRIVACY) })
                 }
@@ -267,7 +370,19 @@ fun MikaNavHost(
                     Routes.ACTIVITY,
                     Routes.MODELS,
                     Routes.SECURITY,
+                    Routes.SECURITY_PERMISSIONS,
+                    Routes.SECURITY_DENYLIST,
+                    Routes.SECURITY_CONFIRMATIONS,
                     Routes.SETTINGS,
+                    Routes.SETTINGS_VOICE,
+                    Routes.SETTINGS_AI,
+                    Routes.SETTINGS_AUTOMATION,
+                    Routes.SETTINGS_PRIVACY,
+                    Routes.SETTINGS_DIAGNOSTICS,
+                    Routes.SETTINGS_PERFORMANCE,
+                    Routes.SETTINGS_MACROS,
+                    Routes.SETTINGS_ABOUT,
+                    Routes.SETTINGS_TROUBLESHOOTING,
                     Routes.ONBOARDING_WELCOME,
                     Routes.ONBOARDING_PRIVACY,
                     Routes.ONBOARDING_PERMISSIONS,
