@@ -54,6 +54,117 @@ impl std::fmt::Display for Toggle {
     }
 }
 
+/// Media transport controls for [`SystemCommand::Media`].
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaOp {
+    Play,
+    Pause,
+    Next,
+    Previous,
+}
+
+/// Volume changes for [`SystemCommand::Volume`].
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VolumeOp {
+    Up,
+    Down,
+    Mute,
+    Unmute,
+}
+
+/// Device facts Mika can read out for [`SystemCommand::Tell`].
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InfoKind {
+    Time,
+    Date,
+    Battery,
+}
+
+/// Direct phone integrations executed through Android system APIs and intents rather than by
+/// tapping the screen: faster and reliable, like a built-in assistant.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum SystemCommand {
+    SetAlarm {
+        hour: u8,
+        minute: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    SetTimer {
+        seconds: u32,
+    },
+    Media {
+        op: MediaOp,
+    },
+    Volume {
+        op: VolumeOp,
+    },
+    /// "Play X": hands the query to the user's media app.
+    PlayMedia {
+        query: String,
+    },
+    Navigate {
+        place: String,
+    },
+    Camera {
+        selfie: bool,
+    },
+    Tell {
+        what: InfoKind,
+    },
+    /// Wi-Fi, Bluetooth, flashlight, DND, airplane: done directly where Android allows it,
+    /// otherwise by opening that setting's system panel.
+    Toggle {
+        setting: Toggle,
+        on: bool,
+    },
+}
+
+impl SystemCommand {
+    /// Short human title for steps and the island.
+    pub fn title(&self) -> String {
+        match self {
+            Self::SetAlarm { hour, minute, .. } => format!("Set alarm for {hour:02}:{minute:02}"),
+            Self::SetTimer { seconds } => {
+                let (m, s) = (seconds / 60, seconds % 60);
+                if s == 0 {
+                    format!("Set a {m} minute timer")
+                } else {
+                    format!("Set a {m}m {s}s timer")
+                }
+            }
+            Self::Media { op } => match op {
+                MediaOp::Play => "Play".into(),
+                MediaOp::Pause => "Pause".into(),
+                MediaOp::Next => "Next track".into(),
+                MediaOp::Previous => "Previous track".into(),
+            },
+            Self::Volume { op } => match op {
+                VolumeOp::Up => "Volume up".into(),
+                VolumeOp::Down => "Volume down".into(),
+                VolumeOp::Mute => "Mute".into(),
+                VolumeOp::Unmute => "Unmute".into(),
+            },
+            Self::PlayMedia { query } => format!("Play {query}"),
+            Self::Navigate { place } => format!("Navigate to {place}"),
+            Self::Camera { selfie: true } => "Take a selfie".into(),
+            Self::Camera { selfie: false } => "Open camera".into(),
+            Self::Tell { what } => match what {
+                InfoKind::Time => "Tell the time".into(),
+                InfoKind::Date => "Tell the date".into(),
+                InfoKind::Battery => "Tell battery level".into(),
+            },
+            Self::Toggle { setting, on } => {
+                format!("Turn {setting} {}", if *on { "on" } else { "off" })
+            }
+        }
+    }
+}
+
 /// Canonical action enum shared across Needle, fast path, macros, and Kotlin executor.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "function", content = "args", rename_all = "snake_case")]
@@ -125,6 +236,17 @@ pub enum Action {
     Fail {
         reason: String,
     },
+    /// Opens DuckDuckGo results for `query` in the user's browser; Mika itself stays offline.
+    WebSearch {
+        query: String,
+    },
+    /// Press-and-hold element `from`, then move it onto element `to` (reorder, drop, slider).
+    Drag {
+        from: u16,
+        to: u16,
+    },
+    /// Direct phone integration (alarm, timer, media, volume, maps, camera, info, toggles).
+    System(SystemCommand),
 }
 
 impl Action {
@@ -151,6 +273,9 @@ impl Action {
             Self::AskUser { .. } => "ask_user",
             Self::Done { .. } => "done",
             Self::Fail { .. } => "fail",
+            Self::WebSearch { .. } => "web_search",
+            Self::Drag { .. } => "drag",
+            Self::System(_) => "system",
         }
     }
 
@@ -176,6 +301,9 @@ impl Action {
         "ask_user",
         "done",
         "fail",
+        "web_search",
+        "drag",
+        "system",
     ];
 
     /// Validates intrinsic argument constraints (independent of screen/policy).
@@ -202,6 +330,27 @@ impl Action {
                     return Err(ActionValidationError::InvalidArgs(format!(
                         "swipe ms must be in 50..=3000, got {ms}"
                     )));
+                }
+            }
+            Self::System(SystemCommand::SetAlarm { hour, minute, .. }) => {
+                if *hour > 23 || *minute > 59 {
+                    return Err(ActionValidationError::InvalidArgs(format!(
+                        "alarm time {hour}:{minute} out of range"
+                    )));
+                }
+            }
+            Self::System(SystemCommand::SetTimer { seconds }) => {
+                if *seconds == 0 || *seconds > 24 * 3600 {
+                    return Err(ActionValidationError::InvalidArgs(format!(
+                        "timer must be 1 s..24 h, got {seconds} s"
+                    )));
+                }
+            }
+            Self::WebSearch { query } => {
+                if query.trim().is_empty() {
+                    return Err(ActionValidationError::InvalidArgs(
+                        "web_search requires a non-empty query".into(),
+                    ));
                 }
             }
             Self::Wait { ms } => {
@@ -269,6 +418,12 @@ impl Action {
             Self::AskUser { question } => format!("Ask: {question}"),
             Self::Done { .. } => "Finish task".to_string(),
             Self::Fail { .. } => "Report failure".to_string(),
+            Self::WebSearch { query } => format!("Search the web for \"{query}\""),
+            Self::Drag { .. } => {
+                let label = resolved_label.unwrap_or("element");
+                format!("Drag \"{label}\"")
+            }
+            Self::System(cmd) => cmd.title(),
         }
     }
 }
@@ -384,6 +539,21 @@ pub enum LoweredActionKind {
         x2: i32,
         y2: i32,
         ms: u32,
+    },
+    /// Direct system integration, executed by the Kotlin `SystemActions`.
+    System {
+        command: SystemCommand,
+    },
+    /// Opens a URL with the system browser (ACTION_VIEW); the browser does the networking.
+    OpenUrl {
+        url: String,
+    },
+    /// Long-press at the start point, then move to the end point while holding.
+    Drag {
+        x1: i32,
+        y1: i32,
+        x2: i32,
+        y2: i32,
     },
     Back,
     Home,

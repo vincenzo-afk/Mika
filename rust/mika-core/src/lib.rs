@@ -22,7 +22,7 @@ pub use error::{ErrorCatalogEntry, ErrorCode, MikaError};
 pub use events::{EngineEvent, TaskSummary, WarningCode};
 pub use macros::{validate_macro, MacroDef, MacroValidation, OnFailure, ValidationIssue};
 pub use metrics::{LatencyHistogram, MetricsCollector, MetricsSnapshot, StageStats};
-pub use mika_actions::{ActionResult, LoweredAction};
+pub use mika_actions::{ActionResult, LoweredAction, LoweredActionKind};
 pub use mika_models::Screenshot;
 pub use mika_pruner::RawUiTree;
 pub use orchestrator::{Effect, Orchestrator, OrchestratorEvent};

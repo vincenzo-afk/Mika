@@ -38,7 +38,30 @@ pub fn route_command(raw: &str, macro_aliases: &[(&str, &str)]) -> Route {
         return route;
     }
 
-    // 3. Fallback to model route.
+    // Some launchers (measured: Vivo) draw Recents without exposing "clear all" to
+    // accessibility, so tapping there would hit the home screen behind it. Open Recents so
+    // clearing is one tap for the user, instead of tapping blindly.
+    if matches!(
+        norm.as_str(),
+        "close all apps"
+            | "close all my apps"
+            | "close all my recent apps"
+            | "close all recent apps"
+            | "clear recent apps"
+            | "clear all apps"
+            | "clear my recent apps"
+            | "kill all apps"
+            | "close everything"
+    ) {
+        return Route::Fast(Action::Recents);
+    }
+
+    // 3. Common phone chores phrased many ways, rewritten into steps the planner executes.
+    if let Some(goal) = chore_goal(&norm) {
+        return Route::Model(goal.to_string());
+    }
+
+    // 4. Fallback to model route.
     Route::Model(norm)
 }
 
@@ -150,7 +173,51 @@ fn match_fast_path(norm: &str) -> Option<Route> {
         }));
     }
 
-    // Open app
+    // Direct phone integrations (alarm, timer, media, volume, maps, camera, device facts).
+    if let Some(cmd) = super::system::match_system(norm) {
+        return Some(Route::Fast(Action::System(cmd)));
+    }
+
+    // Small talk gets a fixed spoken reply, never a screen action. Mika has no free-form text
+    // generator (AGENTS.md rule 12), so these replies are canned on purpose.
+    let reply = match norm {
+        "thank you" | "thanks" | "thank you so much" | "thanks a lot" => Some("You're welcome."),
+        "hello" | "hi" | "hey" | "hello there" => Some("Hi! What should I do?"),
+        "good job" | "well done" | "nice" | "great" => Some("Thanks!"),
+        _ => None,
+    };
+    if let Some(text) = reply {
+        return Some(Route::Fast(Action::Speak { text: text.into() }));
+    }
+
+    // Web search: "search for X", "look up X", "duckduckgo X". Compound requests are excluded
+    // because "open youtube and search cats" means searching inside the app.
+    if !norm.contains(" and ") && !norm.contains(" then ") {
+        for prefix in [
+            "search the web for ",
+            "search online for ",
+            "search for ",
+            "search ",
+            "look up ",
+            "duckduckgo ",
+            "google ",
+        ] {
+            if let Some(q) = norm.strip_prefix(prefix) {
+                let q = q.trim();
+                if !q.is_empty() {
+                    return Some(Route::Fast(Action::WebSearch {
+                        query: q.to_string(),
+                    }));
+                }
+            }
+        }
+    }
+
+    // Open app. Compound requests ("open settings and tap battery") are multi-step: leave them
+    // to the model loop rather than treating the whole tail as an app name.
+    if norm.contains(" and ") || norm.contains(" then ") {
+        return None;
+    }
     for prefix in ["open ", "launch ", "start "] {
         if let Some(rest) = norm.strip_prefix(prefix) {
             let app = rest.trim();
@@ -164,6 +231,17 @@ fn match_fast_path(norm: &str) -> Option<Route> {
     }
 
     None
+}
+
+/// Multi-step chores as clause lists the planner runs one by one ("recents then tap clear all").
+fn chore_goal(norm: &str) -> Option<&'static str> {
+    match norm {
+        "clear notifications"
+        | "clear all notifications"
+        | "clear my notifications"
+        | "dismiss all notifications" => Some("open notifications then tap clear all"),
+        _ => None,
+    }
 }
 
 fn match_scroll(norm: &str) -> Option<Direction> {
@@ -256,6 +334,57 @@ mod tests {
             "halt please",
         ] {
             assert_eq!(route_command(cmd, &[]), Route::Cancel);
+        }
+    }
+
+    #[test]
+    fn chores_become_planner_steps() {
+        assert_eq!(
+            route_command("Hey Mika close all my recent apps", &[]),
+            Route::Fast(Action::Recents)
+        );
+        assert_eq!(
+            route_command("clear all notifications", &[]),
+            Route::Model("open notifications then tap clear all".into())
+        );
+    }
+
+    #[test]
+    fn small_talk_is_spoken_not_acted() {
+        for cmd in ["thank you", "Thanks", "hello"] {
+            assert!(
+                matches!(route_command(cmd, &[]), Route::Fast(Action::Speak { .. })),
+                "{cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn web_search_phrasings() {
+        for cmd in [
+            "search for best pizza near me",
+            "Hey Mika search best pizza near me",
+            "look up best pizza near me",
+            "duckduckgo best pizza near me",
+            "search the web for best pizza near me",
+        ] {
+            assert_eq!(
+                route_command(cmd, &[]),
+                Route::Fast(Action::WebSearch {
+                    query: "best pizza near me".into()
+                }),
+                "{cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn compound_open_goes_to_model() {
+        for cmd in [
+            "open settings and tap battery",
+            "open youtube then search cats",
+        ] {
+            assert!(matches!(route_command(cmd, &[]), Route::Model(_)), "{cmd}");
         }
     }
 

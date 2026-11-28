@@ -697,6 +697,96 @@
         }
       },
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "function",
+        "args"
+      ],
+      "properties": {
+        "function": {
+          "const": "web_search"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "function",
+        "args"
+      ],
+      "properties": {
+        "function": {
+          "const": "drag"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "to": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "function",
+        "args"
+      ],
+      "properties": {
+        "function": {
+          "const": "system"
+        },
+        "args": {
+          "type": "object",
+          "required": [
+            "command"
+          ],
+          "properties": {
+            "command": {
+              "enum": [
+                "set_alarm",
+                "set_timer",
+                "media",
+                "volume",
+                "play_media",
+                "navigate",
+                "camera",
+                "tell",
+                "toggle"
+              ]
+            }
+          }
+        }
+      }
     }
   ]
 }

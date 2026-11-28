@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use mika_actions::{Action, ActionResult, LoweredAction};
+use mika_actions::{Action, ActionResult, LoweredAction, LoweredActionKind};
 use mika_models::{
     HistoryEntry, JudgeCandidate, JudgeModel, JudgeRequest, ModelId, ModelManager, ModelManifest,
     ModelStatus, PlanRequest, Screenshot, SpeechEvent, SpeechModel, ToolModel, VisionModel,
@@ -22,7 +22,7 @@ use crate::policy::denylist::{DEFAULT_DENYLIST, LOCKED_DENYLIST};
 use crate::state::{
     ConfirmCategory, EngineSnapshot, EngineState, EngineStatus, OperatingMode, Outcome,
 };
-use crate::trace::{TaskQuery, TraceEvent, TraceStore};
+use crate::trace::{TaskQuery, TraceEvent, TraceKind, TraceStore};
 
 /// Installed app metadata returned by `AppCatalog`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,7 +237,8 @@ impl MikaEngine {
         match event {
             SpeechEvent::WakeWord => self.dispatch_event(OrchestratorEvent::Wake),
             SpeechEvent::Final(text) => self.dispatch_event(OrchestratorEvent::Transcript(text)),
-            SpeechEvent::Partial(_) | SpeechEvent::Silence | SpeechEvent::Level(_) => {}
+            SpeechEvent::Partial(text) => self.host.listener.on_event(EngineEvent::Heard(text)),
+            SpeechEvent::Silence | SpeechEvent::Level(_) => {}
         }
     }
 
@@ -245,7 +246,40 @@ impl MikaEngine {
         self.dispatch_event(OrchestratorEvent::MicStart);
     }
 
+    /// Appends one event to the active task's trace, when tracing is on.
+    fn trace(&self, kind: TraceKind, data: serde_json::Value) {
+        let guard = self.inner.lock().expect("engine mutex");
+        if !guard.cfg.trace_enabled {
+            return;
+        }
+        if let Some(t) = guard.orch.task() {
+            let ev = TraceEvent::new(&t.task_id, guard.seq, now_epoch_ms(), kind, data);
+            let _ = guard.traces.append(&ev);
+        }
+    }
+
+    /// Blocks until the screen reflects the last action: a launched app is in the foreground
+    /// (up to 4 s), and any other UI change has had a moment to render. Observing earlier reads
+    /// the previous screen and makes the next step act on stale elements.
+    fn wait_for_settle(&self, launched_package: Option<&str>) {
+        const POLL: std::time::Duration = std::time::Duration::from_millis(100);
+        const SETTLE: std::time::Duration = std::time::Duration::from_millis(450);
+        if let Some(pkg) = launched_package {
+            let deadline = Instant::now() + std::time::Duration::from_secs(4);
+            while Instant::now() < deadline && self.host.observer.foreground_package() != pkg {
+                std::thread::sleep(POLL);
+            }
+        }
+        std::thread::sleep(SETTLE);
+    }
+
     pub fn submit_text(&self, text: String) {
+        // The AccessibilityService can connect after init; pick that up before acting.
+        {
+            let mut guard = self.inner.lock().expect("engine mutex");
+            let has_tool = guard.suite.tool.is_some();
+            guard.mode = compute_operating_mode(&self.host, &guard.models, has_tool);
+        }
         self.dispatch_event(OrchestratorEvent::TextCommand(text));
     }
 
@@ -389,6 +423,10 @@ impl MikaEngine {
                 let mut guard = self.inner.lock().expect("engine mutex");
                 guard.orch.set_now_ms(now_epoch_ms());
                 let fx = guard.orch.step(ev);
+                let awaiting = guard.orch.state() == EngineState::AwaitingConfirmation;
+                if let Some(ref mut speech) = guard.suite.speech {
+                    speech.set_awaiting_answer(awaiting);
+                }
                 guard.seq += 1;
                 let snap = build_snapshot(&guard);
                 (fx, snap)
@@ -411,12 +449,31 @@ impl MikaEngine {
                         }
                     },
                     Effect::Perform { action, resolved } => {
-                        let lowered = lower_action(&action, resolved, &self.host.apps, 8000);
+                        let screen = {
+                            let guard = self.inner.lock().expect("engine mutex");
+                            guard.orch.current_screen().cloned()
+                        };
+                        let lowered =
+                            lower_action(&action, resolved, &self.host.apps, screen.as_ref(), 8000);
                         match lowered {
                             Ok(act) => {
+                                let launched = match &act.kind {
+                                    LoweredActionKind::OpenApp { package } => Some(package.clone()),
+                                    _ => None,
+                                };
+                                self.trace(
+                                    TraceKind::ToolCall,
+                                    serde_json::json!({
+                                        "action": serde_json::to_value(&action).unwrap_or_default(),
+                                        "lowered": format!("{:?}", act.kind),
+                                    }),
+                                );
                                 let t0 = Instant::now();
                                 let res = self.host.actuator.perform(act);
                                 let ms = t0.elapsed().as_millis() as u32;
+                                if matches!(res, ActionResult::Ok) {
+                                    self.wait_for_settle(launched.as_deref());
+                                }
                                 {
                                     let mut guard = self.inner.lock().expect("engine mutex");
                                     guard.metrics.action.record(ms);
@@ -528,8 +585,9 @@ impl MikaEngine {
                             let mut guard = self.inner.lock().expect("engine mutex");
                             let goal = guard
                                 .orch
-                                .task()
-                                .map(|t| t.command.clone())
+                                .goal()
+                                .map(str::to_string)
+                                .or_else(|| guard.orch.task().map(|t| t.command.clone()))
                                 .unwrap_or_default();
                             let screen_text = guard
                                 .orch
@@ -637,10 +695,26 @@ impl MikaEngine {
     }
 }
 
+/// DuckDuckGo results URL for `query`, percent-encoding everything but unreserved characters.
+fn duckduckgo_url(query: &str) -> String {
+    let mut encoded = String::with_capacity(query.len() * 3);
+    for b in query.trim().bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(b as char)
+            }
+            b' ' => encoded.push('+'),
+            _ => encoded.push_str(&format!("%{b:02X}")),
+        }
+    }
+    format!("https://duckduckgo.com/?q={encoded}")
+}
+
 fn lower_action(
     action: &mika_actions::Action,
     resolved: Option<mika_actions::ResolvedNode>,
     apps: &Arc<dyn AppCatalog>,
+    screen: Option<&mika_pruner::PrunedScreen>,
     step_timeout_ms: u32,
 ) -> Result<LoweredAction, MikaError> {
     use mika_actions::{Action, LoweredActionKind};
@@ -695,13 +769,54 @@ fn lower_action(
         Action::OpenNotifications => LoweredActionKind::OpenNotifications,
         Action::OpenQuickSettings => LoweredActionKind::OpenQuickSettings,
         Action::TakeScreenshot => LoweredActionKind::TakeScreenshot,
+        // A plain on/off goes through the real system integration; brightness levels and
+        // bare "toggle" keep the quick-settings path.
+        Action::SetToggle {
+            setting,
+            on: Some(on),
+            level: None,
+        } => LoweredActionKind::System {
+            command: mika_actions::SystemCommand::Toggle {
+                setting: *setting,
+                on: *on,
+            },
+        },
         Action::SetToggle { setting, on, level } => LoweredActionKind::SetToggle {
             setting: *setting,
             on: *on,
             level: *level,
         },
+        Action::System(command) => LoweredActionKind::System {
+            command: command.clone(),
+        },
         Action::Wait { ms } => LoweredActionKind::Wait { ms: *ms },
-        _ => LoweredActionKind::Wait { ms: 0 },
+        Action::WebSearch { query } => LoweredActionKind::OpenUrl {
+            url: duckduckgo_url(query),
+        },
+        Action::Drag { from, to } => {
+            let center = |id: u16| {
+                screen
+                    .and_then(|s| s.nodes.iter().find(|n| n.id == id))
+                    .map(|n| {
+                        (
+                            (n.bounds[0] + n.bounds[2]) / 2,
+                            (n.bounds[1] + n.bounds[3]) / 2,
+                        )
+                    })
+                    .ok_or_else(|| {
+                        MikaError::new(ErrorCode::ElementNotFound, "Drag element not on screen")
+                    })
+            };
+            let (x1, y1) = center(*from)?;
+            let (x2, y2) = center(*to)?;
+            LoweredActionKind::Drag { x1, y1, x2, y2 }
+        }
+        // Handled by the orchestrator itself; nothing to perform on the device.
+        Action::ReadScreen
+        | Action::Speak { .. }
+        | Action::AskUser { .. }
+        | Action::Done { .. }
+        | Action::Fail { .. } => LoweredActionKind::Wait { ms: 0 },
     };
     Ok(LoweredAction {
         kind,
@@ -732,12 +847,22 @@ fn compute_operating_mode(
 }
 
 fn build_snapshot(inner: &EngineInner) -> EngineSnapshot {
-    let models_loaded = inner
+    let file_models_loaded = inner
         .models
         .statuses()
         .iter()
         .filter(|s| s.state == mika_models::ModelState::Loaded)
         .count() as u8;
+    let suite_models_loaded = [
+        inner.suite.speech.is_some(),
+        inner.suite.vision.is_some(),
+        inner.suite.tool.is_some(),
+        inner.suite.judge.is_some(),
+    ]
+    .into_iter()
+    .filter(|&present| present)
+    .count() as u8;
+    let models_loaded = file_models_loaded.max(suite_models_loaded);
     EngineSnapshot {
         status: inner.status.clone(),
         mode: inner.mode,
@@ -749,7 +874,7 @@ fn build_snapshot(inner: &EngineInner) -> EngineSnapshot {
         ),
         input_level: inner.input_level,
         models_loaded,
-        models_required: 2,
+        models_required: 4,
         confirmation: inner.orch.confirmation().cloned(),
         seq: inner.seq,
     }

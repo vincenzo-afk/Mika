@@ -41,6 +41,8 @@ pub enum EngineEvent {
         timed_out: bool,
     },
     Spoke(String),
+    /// What the speech model transcribed from the user, wake phrase or not (live caption).
+    Heard(String),
     ModelStatusChanged(ModelStatus),
     ModeChanged(OperatingMode),
     TaskFinished(TaskSummary),

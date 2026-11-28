@@ -56,6 +56,63 @@ pub enum Effect {
     Finish(TaskResult),
 }
 
+/// Reads a spoken confirmation answer: `Some(true)` for a clear yes, `Some(false)` for a clear
+/// no, `None` when it is neither or both.
+pub fn parse_yes_no(answer: &str) -> Option<bool> {
+    const YES: &[&str] = &[
+        "yes",
+        "yeah",
+        "yep",
+        "yup",
+        "sure",
+        "ok",
+        "okay",
+        "confirm",
+        "confirmed",
+        "approve",
+        "proceed",
+        "continue",
+        "go ahead",
+        "do it",
+        "send it",
+    ];
+    const NO: &[&str] = &[
+        "no",
+        "nope",
+        "nah",
+        "cancel",
+        "stop",
+        "don't",
+        "dont",
+        "do not",
+        "deny",
+        "abort",
+        "never mind",
+        "nevermind",
+    ];
+    let norm: String = answer
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '\'' {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let padded = format!(
+        " {} ",
+        norm.split_whitespace().collect::<Vec<_>>().join(" ")
+    );
+    let has = |words: &[&str]| words.iter().any(|w| padded.contains(&format!(" {w} ")));
+    match (has(YES), has(NO)) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
 /// Pure, deterministic orchestrator state machine.
 #[derive(Clone, Debug)]
 pub struct Orchestrator {
@@ -67,6 +124,12 @@ pub struct Orchestrator {
     pending_action: Option<(Action, Option<ResolvedNode>)>,
     confirmation: Option<ConfirmationView>,
     next_task_seq: u64,
+    /// What the planner works towards: the router's normalized or rewritten goal, which can
+    /// differ from the words the user said ("close all apps" -> "recents then tap clear all").
+    goal: Option<String>,
+    /// The action just performed already answered out loud (time, date, battery), so the task
+    /// summary is shown but not spoken over it.
+    answered_aloud: bool,
     next_confirm_id: u64,
     retries_for_step: u32,
     seen_screen_actions: HashSet<(u64, &'static str)>,
@@ -87,6 +150,8 @@ impl Orchestrator {
             pending_action: None,
             confirmation: None,
             next_task_seq: 1,
+            goal: None,
+            answered_aloud: false,
             next_confirm_id: 1,
             retries_for_step: 0,
             seen_screen_actions: HashSet::new(),
@@ -130,6 +195,11 @@ impl Orchestrator {
 
     pub fn state(&self) -> EngineState {
         self.state
+    }
+
+    /// The planner's goal for the current task, when the router supplied one.
+    pub fn goal(&self) -> Option<&str> {
+        self.goal.as_deref()
     }
 
     pub fn task(&self) -> Option<&TaskView> {
@@ -200,18 +270,38 @@ impl Orchestrator {
         }
 
         match (self.state, ev) {
-            (EngineState::Idle, OrchestratorEvent::Wake) => {
+            (
+                EngineState::Idle
+                | EngineState::Completed
+                | EngineState::Failed
+                | EngineState::Cancelled,
+                OrchestratorEvent::Wake,
+            ) => {
                 self.state = EngineState::WakeDetected;
                 fx.push(Effect::StartListening);
             }
-            (EngineState::Idle, OrchestratorEvent::MicStart) => {
+            (
+                EngineState::Idle
+                | EngineState::Completed
+                | EngineState::Failed
+                | EngineState::Cancelled,
+                OrchestratorEvent::MicStart,
+            ) => {
                 self.state = EngineState::Listening;
                 fx.push(Effect::StartListening);
             }
             (EngineState::WakeDetected, OrchestratorEvent::MicStart) => {
                 self.state = EngineState::Listening;
             }
-            (EngineState::Idle, OrchestratorEvent::TextCommand(cmd)) => {
+            (
+                EngineState::Idle
+                | EngineState::Completed
+                | EngineState::Failed
+                | EngineState::Cancelled
+                | EngineState::Listening
+                | EngineState::WakeDetected,
+                OrchestratorEvent::TextCommand(cmd),
+            ) => {
                 self.start_task(&cmd, Source::Text, &mut fx);
                 self.route_and_dispatch(&cmd, &mut fx);
             }
@@ -276,6 +366,17 @@ impl Orchestrator {
                     &mut fx,
                 );
             }
+            (EngineState::AwaitingConfirmation, OrchestratorEvent::Transcript(answer)) => {
+                // Spoken answer to a confirmation. Anything that is not a clear yes or no
+                // (including Mika's own prompt picked up by the mic) is ignored.
+                let request_id = self.confirmation.as_ref().map(|c| c.request_id);
+                if let (Some(request_id), Some(approved)) = (request_id, parse_yes_no(&answer)) {
+                    return self.step(OrchestratorEvent::Confirmation {
+                        request_id,
+                        approved,
+                    });
+                }
+            }
             (
                 EngineState::AwaitingConfirmation,
                 OrchestratorEvent::Confirmation {
@@ -299,6 +400,10 @@ impl Orchestrator {
                 if approved {
                     if let Some((action, resolved)) = self.pending_action.take() {
                         self.state = EngineState::Executing;
+                        self.answered_aloud = matches!(
+                            action,
+                            Action::System(mika_actions::SystemCommand::Tell { .. })
+                        );
                         fx.push(Effect::Perform { action, resolved });
                     }
                 } else {
@@ -354,9 +459,12 @@ impl Orchestrator {
     }
 
     fn start_task(&mut self, command: &str, source: Source, fx: &mut Vec<Effect>) {
-        let id = format!("task-{}", self.next_task_seq);
+        // The clock keeps ids unique across app restarts, which reset the sequence.
+        let id = format!("task-{}-{}", self.now_ms, self.next_task_seq);
         self.next_task_seq += 1;
         self.retries_for_step = 0;
+        self.goal = None;
+        self.answered_aloud = false;
         self.seen_screen_actions.clear();
         self.verifying_after_action = false;
         self.state = EngineState::Understanding;
@@ -393,9 +501,18 @@ impl Orchestrator {
                     t.source = Source::Fast;
                     t.planned_total = Some(1);
                 }
-                self.dispatch_action(action, fx);
+                match action {
+                    // Replies are spoken by the engine, not performed on the device.
+                    Action::Speak { .. } => self.handle_tool_call(ToolCall::new(action), fx),
+                    action => self.dispatch_action(action, fx),
+                }
             }
-            Route::Macro(_) | Route::Model(_) => {
+            Route::Model(goal) => {
+                self.goal = Some(goal);
+                self.state = EngineState::Observing;
+                fx.push(Effect::CaptureUi);
+            }
+            Route::Macro(_) => {
                 self.state = EngineState::Observing;
                 fx.push(Effect::CaptureUi);
             }
@@ -421,6 +538,18 @@ impl Orchestrator {
                     Some(ErrorCode::ActionFailed),
                     fx,
                 );
+            }
+            Action::Speak { text } => {
+                if self.task.as_ref().is_some_and(|t| t.source == Source::Fast) {
+                    // The reply is the whole task: it becomes the spoken result.
+                    self.finish_task(EngineState::Completed, Outcome::Completed, &text, None, fx);
+                } else {
+                    let title = Action::Speak { text: text.clone() }.step_title(None);
+                    self.push_step(title, StepStatus::Done);
+                    fx.push(Effect::Speak(text));
+                    self.state = EngineState::Observing;
+                    fx.push(Effect::CaptureUi);
+                }
             }
             Action::AskUser { question } => {
                 let title = Action::AskUser {
@@ -515,6 +644,7 @@ impl Orchestrator {
                     reason: format!("Requires confirmation ({cat:?})"),
                     expires_ms: self.now_ms + u64::from(self.cfg.confirmation_timeout_ms),
                 };
+                let prompt = format!("Should I {}? Say yes or no.", title.to_lowercase());
                 self.push_step(title, StepStatus::WaitingUser);
                 self.pending_action = Some((action, resolved));
                 self.confirmation = Some(conf.clone());
@@ -523,6 +653,7 @@ impl Orchestrator {
                     TraceKind::PolicyDecision,
                     serde_json::json!({ "decision": "confirm", "category": cat }),
                 ));
+                fx.push(Effect::Speak(prompt));
                 fx.push(Effect::EmitEvent(EngineEvent::ConfirmationRequested(conf)));
             }
             Decision::Allow => {
@@ -536,6 +667,10 @@ impl Orchestrator {
                     TraceKind::PolicyDecision,
                     serde_json::json!({ "decision": "allow" }),
                 ));
+                self.answered_aloud = matches!(
+                    action,
+                    Action::System(mika_actions::SystemCommand::Tell { .. })
+                );
                 fx.push(Effect::Perform { action, resolved });
             }
         }
@@ -551,10 +686,16 @@ impl Orchestrator {
                     .as_ref()
                     .is_some_and(|t| t.source == Source::Fast && t.planned_total == Some(1));
                 if is_fast_single {
+                    // Say what was done ("Turn Flashlight on"), not a bare "Done.".
+                    let summary = self
+                        .task
+                        .as_ref()
+                        .and_then(|t| t.steps.last())
+                        .map_or_else(|| "Done.".to_string(), |s| s.title.clone());
                     self.finish_task(
                         EngineState::Completed,
                         Outcome::Completed,
-                        "Done.",
+                        &summary,
                         None,
                         fx,
                     );
@@ -568,6 +709,10 @@ impl Orchestrator {
                 if self.retries_for_step < self.cfg.retry_max {
                     self.retries_for_step += 1;
                     if let Some((action, resolved)) = self.pending_action.clone() {
+                        self.answered_aloud = matches!(
+                            action,
+                            Action::System(mika_actions::SystemCommand::Tell { .. })
+                        );
                         fx.push(Effect::Perform { action, resolved });
                         return;
                     }
@@ -665,9 +810,10 @@ impl Orchestrator {
             TraceKind::TaskFinished,
             serde_json::json!({ "outcome": outcome, "summary": summary }),
         ));
-        if self.cfg.spoken_responses {
+        if self.cfg.spoken_responses && !self.answered_aloud {
             fx.push(Effect::Speak(summary.to_string()));
         }
+        self.answered_aloud = false;
         fx.push(Effect::Finish(res));
     }
 }
@@ -833,6 +979,18 @@ mod tests {
                 ..
             })
         )));
+    }
+
+    #[test]
+    fn spoken_yes_no_parsing() {
+        assert_eq!(parse_yes_no("Yes."), Some(true));
+        assert_eq!(parse_yes_no("yeah go ahead"), Some(true));
+        assert_eq!(parse_yes_no("No, don't."), Some(false));
+        assert_eq!(parse_yes_no("cancel that"), Some(false));
+        // Mika's own prompt echoing back through the mic must never approve.
+        assert_eq!(parse_yes_no("Should I send? Say yes or no."), None);
+        assert_eq!(parse_yes_no("what's the weather"), None);
+        assert_eq!(parse_yes_no("nobody"), None);
     }
 
     #[test]

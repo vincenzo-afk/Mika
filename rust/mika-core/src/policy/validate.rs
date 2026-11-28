@@ -119,9 +119,32 @@ pub fn validate_action(
         .filter(|p| !p.is_empty())
         .unwrap_or(ctx.foreground_package.as_str());
 
-    if denylist::is_denylisted(effective_pkg, &cfg.app_denylist)
-        || denylist::is_denylisted(&ctx.foreground_package, &cfg.app_denylist)
-    {
+    // A denylisted foreground app blocks anything that touches its content, but not actions
+    // that only leave it: otherwise no command could start while Mika's own UI is in front
+    // (ADR-0004).
+    let leaves_foreground = matches!(
+        action,
+        Action::OpenApp { .. }
+            | Action::Home
+            | Action::Recents
+            | Action::OpenNotifications
+            | Action::OpenQuickSettings
+            | Action::WebSearch { .. }
+            | Action::System(_)
+            | Action::SetToggle { .. }
+            | Action::Wait { .. }
+            | Action::Speak { .. }
+            | Action::AskUser { .. }
+            | Action::Done { .. }
+            | Action::Fail { .. }
+    );
+    let foreground_blocked =
+        !leaves_foreground && denylist::is_denylisted(&ctx.foreground_package, &cfg.app_denylist);
+    let target_blocked = ctx
+        .target_package
+        .as_deref()
+        .is_some_and(|p| denylist::is_denylisted(p, &cfg.app_denylist));
+    if foreground_blocked || target_blocked {
         return Decision::Block(ErrorCode::Denylisted);
     }
 
@@ -195,6 +218,28 @@ mod tests {
         };
         assert_eq!(
             validate_action(&Action::Back, None, &ctx, &cfg),
+            Decision::Block(ErrorCode::Denylisted)
+        );
+        // Leaving Mika's own UI must work, or no command could ever start.
+        assert_eq!(
+            validate_action(&Action::Home, None, &ctx, &cfg),
+            Decision::Allow
+        );
+        let open_settings = Action::OpenApp {
+            name: None,
+            package: Some("com.android.settings".into()),
+        };
+        assert_eq!(
+            validate_action(&open_settings, None, &ctx, &cfg),
+            Decision::Allow
+        );
+        let ctx_target_pay = PolicyContext {
+            foreground_package: "ai.mika.assistant".into(),
+            target_package: Some("com.phonepe.app".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            validate_action(&Action::Home, None, &ctx_target_pay, &cfg),
             Decision::Block(ErrorCode::Denylisted)
         );
 
