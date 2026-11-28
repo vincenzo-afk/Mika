@@ -12,3 +12,12 @@ serde_json.workspace = true
 thiserror.workspace = true
 sha2 = "0.10"
 
+cactus-rs = { version = "0.3.0", default-features = false, features = ["download-binaries"], optional = true }
+
+[features]
+default = []
+cactus = ["dep:cactus-rs"]
+
+[[example]]
+name = "needle_probe"
+required-features = ["cactus"]

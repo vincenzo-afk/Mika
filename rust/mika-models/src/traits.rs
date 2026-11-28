@@ -11,6 +11,9 @@ pub trait SpeechModel: Send {
     fn feed(&mut self, pcm: &[i16]) -> SpeechEvent;
     fn reset(&mut self);
     fn set_sensitivity(&mut self, s: f32);
+    /// While `true`, every utterance is a reply (e.g. a spoken yes/no) and needs no wake
+    /// phrase. Backends without wake-phrase gating ignore it.
+    fn set_awaiting_answer(&mut self, _awaiting: bool) {}
 }
 
 /// Vision-to-JSON model (`Mirage` or OCR fallback).
