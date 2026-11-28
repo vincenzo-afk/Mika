@@ -11,6 +11,10 @@ plugins {
 android {
     namespace = "ai.mika"
     compileSdk = 35
+    androidResources {
+        // Model weights are memory-loaded by the engine; storing them uncompressed avoids a 35 MB inflate.
+        noCompress += "cact"
+    }
 
     defaultConfig {
         applicationId = "ai.mika.assistant"

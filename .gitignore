@@ -30,3 +30,7 @@ Thumbs.db
 *.swp
 .vscode/
 
+/models/needle3/
+/models/*/*.cact
+/android/app/src/main/assets/models/*.cact
+/models/whistle/
