@@ -25,17 +25,17 @@ pub fn init_logging(_level: String) {}
 /// Stable error returned across UniFFI.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
-    #[error("[{code:?}] {message}")]
-    Engine { code: FfiErrorCode, message: String },
-    #[error("internal panic: {message}")]
-    Internal { message: String },
+    #[error("[{code:?}] {detail}")]
+    Engine { code: FfiErrorCode, detail: String },
+    #[error("internal panic: {detail}")]
+    Internal { detail: String },
 }
 
 impl From<CoreError> for FfiError {
     fn from(e: CoreError) -> Self {
         Self::Engine {
             code: e.code.into(),
-            message: e.message,
+            detail: e.message,
         }
     }
 }
@@ -588,6 +588,8 @@ impl From<TaskSummary> for FfiTaskSummary {
 pub trait FfiEngineListener: Send + Sync {
     fn on_snapshot(&self, snapshot: FfiEngineSnapshot);
     fn on_spoke(&self, text: String);
+    /// Live caption of what the speech model heard.
+    fn on_heard(&self, text: String);
     fn on_task_finished(&self, summary: FfiTaskSummary);
 }
 
@@ -603,6 +605,7 @@ impl mika_core::EngineListener for ListenerBridge {
     fn on_event(&self, event: mika_core::EngineEvent) {
         match event {
             mika_core::EngineEvent::Spoke(text) => self.inner.on_spoke(text),
+            mika_core::EngineEvent::Heard(text) => self.inner.on_heard(text),
             mika_core::EngineEvent::TaskFinished(summary) => {
                 self.inner.on_task_finished(summary.into())
             }
@@ -666,36 +669,178 @@ impl mika_core::DeviceInfo for DeviceInfoBridge {
     }
 }
 
-struct NoopObserver;
-impl mika_core::Observer for NoopObserver {
+/// Foreign callback implemented by Kotlin `Observer` (TreeSnapshotter + ScreenshotProvider).
+#[uniffi::export(with_foreign)]
+pub trait FfiObserver: Send + Sync {
+    /// Returns a JSON-encoded `RawUiTree` or `null` if unavailable.
+    fn capture_ui_json(&self) -> Option<String>;
+    /// Returns raw PNG bytes of the current screen, or `null` if unavailable.
+    fn capture_screenshot_png(&self) -> Option<Vec<u8>>;
+    /// Returns the package name of the foreground app.
+    fn foreground_package(&self) -> String;
+}
+
+struct ObserverBridge {
+    inner: Arc<dyn FfiObserver>,
+}
+
+impl mika_core::Observer for ObserverBridge {
     fn capture_ui(&self) -> Result<mika_core::RawUiTree, CoreError> {
-        Err(CoreError::new(
-            ErrorCode::A11yNotConnected,
-            "Observer not attached",
-        ))
+        match self.inner.capture_ui_json() {
+            Some(json) => serde_json::from_str::<mika_core::RawUiTree>(&json).map_err(|e| {
+                CoreError::new(ErrorCode::Internal, format!("UI tree JSON parse: {e}"))
+            }),
+            None => Err(CoreError::new(
+                ErrorCode::A11yNotConnected,
+                "Observer returned no UI tree",
+            )),
+        }
     }
     fn capture_screenshot(&self) -> Result<mika_core::Screenshot, CoreError> {
-        Err(CoreError::new(
-            ErrorCode::NoWindow,
-            "Screenshot observer not attached",
-        ))
+        match self.inner.capture_screenshot_png() {
+            Some(bytes) => Ok(mika_core::Screenshot {
+                width: 0,
+                height: 0,
+                format: mika_models::ImageFormat::Png,
+                bytes,
+            }),
+            None => Err(CoreError::new(
+                ErrorCode::NoWindow,
+                "Observer returned no screenshot",
+            )),
+        }
     }
     fn foreground_package(&self) -> String {
-        String::new()
+        self.inner.foreground_package()
     }
 }
 
-struct NoopActuator;
-impl mika_core::Actuator for NoopActuator {
-    fn perform(&self, _action: mika_core::LoweredAction) -> mika_core::ActionResult {
-        mika_core::ActionResult::Failed("Actuator not attached".into())
+/// Foreign callback implemented by Kotlin TTS `Speaker`.
+#[uniffi::export(with_foreign)]
+pub trait FfiSpeaker: Send + Sync {
+    fn say(&self, text: String);
+    fn stop(&self);
+}
+
+struct SpeakerBridge {
+    inner: Arc<dyn FfiSpeaker>,
+}
+
+impl mika_core::Speaker for SpeakerBridge {
+    fn say(&self, text: String) {
+        self.inner.say(text);
+    }
+    fn stop(&self) {
+        self.inner.stop();
     }
 }
 
-struct NoopSpeaker;
-impl mika_core::Speaker for NoopSpeaker {
-    fn say(&self, _text: String) {}
-    fn stop(&self) {}
+/// Foreign callback implemented by Kotlin `ActionExecutor`.
+#[uniffi::export(with_foreign)]
+pub trait FfiActuator: Send + Sync {
+    fn open_app(&self, package: String) -> bool;
+    fn back(&self) -> bool;
+    fn home(&self) -> bool;
+    fn recents(&self) -> bool;
+    fn open_notifications(&self) -> bool;
+    fn open_quick_settings(&self) -> bool;
+    fn tap_xy(&self, x: i32, y: i32) -> bool;
+    fn long_press_xy(&self, x: i32, y: i32) -> bool;
+    fn type_text(&self, x: Option<i32>, y: Option<i32>, text: String, submit: bool) -> bool;
+    fn scroll(&self, direction: String) -> bool;
+    fn swipe(&self, x1: i32, y1: i32, x2: i32, y2: i32, ms: u32) -> bool;
+    /// Runs a direct phone integration; `command_json` is a serialized `SystemCommand`.
+    fn system(&self, command_json: String) -> bool;
+    /// Opens `url` in the user's browser.
+    fn open_url(&self, url: String) -> bool;
+    /// Long-press at (x1, y1), then move to (x2, y2) while holding.
+    fn drag(&self, x1: i32, y1: i32, x2: i32, y2: i32) -> bool;
+}
+
+struct ActuatorBridge {
+    inner: Arc<dyn FfiActuator>,
+}
+
+impl mika_core::Actuator for ActuatorBridge {
+    fn perform(&self, action: mika_core::LoweredAction) -> mika_core::ActionResult {
+        use mika_core::LoweredActionKind;
+        let ok = match action.kind {
+            LoweredActionKind::OpenApp { package } => self.inner.open_app(package),
+            LoweredActionKind::Back => self.inner.back(),
+            LoweredActionKind::Home => self.inner.home(),
+            LoweredActionKind::Recents => self.inner.recents(),
+            LoweredActionKind::OpenNotifications => self.inner.open_notifications(),
+            LoweredActionKind::OpenQuickSettings => self.inner.open_quick_settings(),
+            LoweredActionKind::TapXy { x, y } => self.inner.tap_xy(x, y),
+            LoweredActionKind::TapNode { node } => {
+                self.inner.tap_xy(node.fallback_xy.0, node.fallback_xy.1)
+            }
+            LoweredActionKind::LongPressNode { node } => self
+                .inner
+                .long_press_xy(node.fallback_xy.0, node.fallback_xy.1),
+            LoweredActionKind::TypeText { node, text, submit } => {
+                let (x, y) = node
+                    .map(|n| (Some(n.fallback_xy.0), Some(n.fallback_xy.1)))
+                    .unwrap_or((None, None));
+                self.inner.type_text(x, y, text, submit)
+            }
+            LoweredActionKind::Scroll { direction, .. } => self.inner.scroll(direction.to_string()),
+            LoweredActionKind::Swipe { x1, y1, x2, y2, ms } => self.inner.swipe(x1, y1, x2, y2, ms),
+            LoweredActionKind::OpenUrl { url } => self.inner.open_url(url),
+            LoweredActionKind::System { command } => serde_json::to_string(&command)
+                .map(|json| self.inner.system(json))
+                .unwrap_or(false),
+            LoweredActionKind::Drag { x1, y1, x2, y2 } => self.inner.drag(x1, y1, x2, y2),
+            LoweredActionKind::Wait { ms } => {
+                std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+                true
+            }
+            LoweredActionKind::TakeScreenshot => true,
+            LoweredActionKind::SetToggle { .. } => self.inner.open_quick_settings(),
+        };
+        if ok {
+            mika_core::ActionResult::Ok
+        } else {
+            mika_core::ActionResult::Failed("Action failed on device".into())
+        }
+    }
+}
+
+/// Candidate locations of a bundled weight file: installed, or still in the incoming folder.
+#[cfg(feature = "cactus")]
+fn weight_paths(models_dir: &str, file: &str) -> [std::path::PathBuf; 2] {
+    let dir = std::path::Path::new(models_dir);
+    [dir.join(file), dir.join("incoming").join(file)]
+}
+
+/// Whistle ("hey Mika" + transcription) when installed, otherwise the energy-only detector.
+fn speech_model(models_dir: &str, sensitivity: f32) -> Box<dyn mika_models::SpeechModel> {
+    #[cfg(feature = "cactus")]
+    for path in weight_paths(models_dir, "whistle.cact") {
+        if path.is_file() {
+            if let Ok(model) = mika_models::CactusSpeechModel::load(&path, sensitivity) {
+                return Box::new(model);
+            }
+        }
+    }
+    let _ = models_dir;
+    Box::new(mika_models::LocalSpeechModel::new(sensitivity))
+}
+
+/// Needle 3 when its weights are installed, otherwise the heuristic planner.
+fn tool_model(models_dir: &str) -> Box<dyn mika_models::ToolModel> {
+    #[cfg(feature = "cactus")]
+    {
+        for path in weight_paths(models_dir, "needle3.cact") {
+            if path.is_file() {
+                if let Ok(model) = mika_models::CactusToolModel::load(&path) {
+                    return Box::new(model);
+                }
+            }
+        }
+    }
+    let _ = models_dir;
+    Box::new(mika_models::LocalToolModel::default())
 }
 
 /// Main UniFFI engine handle exposed to Kotlin.
@@ -712,21 +857,34 @@ impl MikaEngineHandle {
         listener: Arc<dyn FfiEngineListener>,
         apps: Arc<dyn FfiAppCatalog>,
         device: Arc<dyn FfiDeviceInfo>,
+        actuator: Arc<dyn FfiActuator>,
+        observer: Arc<dyn FfiObserver>,
+        speaker: Arc<dyn FfiSpeaker>,
     ) -> Result<Arc<Self>, FfiError> {
         catch_unwind(AssertUnwindSafe(|| {
             let host = mika_core::HostCallbacks {
-                observer: Arc::new(NoopObserver),
-                actuator: Arc::new(NoopActuator),
-                speaker: Arc::new(NoopSpeaker),
+                observer: Arc::new(ObserverBridge { inner: observer }),
+                actuator: Arc::new(ActuatorBridge { inner: actuator }),
+                speaker: Arc::new(SpeakerBridge { inner: speaker }),
                 listener: Arc::new(ListenerBridge { inner: listener }),
                 apps: Arc::new(AppCatalogBridge { inner: apps }),
                 device: Arc::new(DeviceInfoBridge { inner: device }),
             };
-            let engine = mika_core::MikaEngine::new(cfg.into(), host)?;
+            let cfg_core: EngineConfig = cfg.into();
+            let suite = mika_core::ModelSuite {
+                speech: Some(speech_model(
+                    &cfg_core.models_dir,
+                    cfg_core.wake_sensitivity,
+                )),
+                vision: Some(Box::new(mika_models::LocalVisionModel)),
+                tool: Some(tool_model(&cfg_core.models_dir)),
+                judge: Some(Box::new(mika_models::HeuristicJudgeModel)),
+            };
+            let engine = mika_core::MikaEngine::with_models(cfg_core, host, suite)?;
             Ok(Arc::new(Self { inner: engine }))
         }))
         .map_err(|_| FfiError::Internal {
-            message: "panic in MikaEngineHandle::new".into(),
+            detail: "panic in MikaEngineHandle::new".into(),
         })?
     }
 
@@ -748,6 +906,10 @@ impl MikaEngineHandle {
 
     pub fn start_listening(&self) {
         self.inner.start_listening();
+    }
+
+    pub fn push_audio(&self, pcm16_mono_16k: Vec<i16>) {
+        self.inner.push_audio(pcm16_mono_16k);
     }
 
     pub fn submit_text(&self, text: String) {

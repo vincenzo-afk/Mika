@@ -15,5 +15,12 @@ path = "src/uniffi-bindgen.rs"
 
 [dependencies]
 mika-core = { path = "../mika-core" }
+mika-models = { path = "../mika-models" }
 uniffi = { workspace = true, features = ["cli"] }
 thiserror.workspace = true
+serde_json.workspace = true
+
+[features]
+default = []
+# Needle 3 planner via the Cactus engine; needs a target with a prebuilt libcactus.a.
+cactus = ["mika-models/cactus"]
