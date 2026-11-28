@@ -21,6 +21,9 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
 
     fun isReady(): Boolean = ready.get()
 
+    /** True while Mika's own voice is playing, so the microphone can ignore it. */
+    fun isSpeaking(): Boolean = ready.get() && tts.isSpeaking
+
     fun say(text: String) {
         if (!ready.get() || text.isBlank()) return
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "mika-${System.nanoTime()}")

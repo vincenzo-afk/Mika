@@ -47,6 +47,9 @@ class AudioCapture(
                     val read = record.read(frame, 0, frame.size)
                     if (read == frame.size) {
                         onFrame(frame.copyOf())
+                    } else {
+                        android.util.Log.w("MikaAudio", "AudioRecord.read returned $read")
+                        if (read < 0) Thread.sleep(50)
                     }
                 }
             } finally {

@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 sealed interface EngineEventUi {
     data class ConfirmationRequested(val confirmation: ConfirmationUi) : EngineEventUi
     data class Spoke(val text: String) : EngineEventUi
+    data class Heard(val text: String) : EngineEventUi
     data class TaskFinished(val taskId: String, val outcome: OutcomeUi) : EngineEventUi
 }
 

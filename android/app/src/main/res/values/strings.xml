@@ -16,4 +16,16 @@
     <string name="back_button_cd">Navigate back</string>
     <string name="next_step_after_observe">Next step is decided after observing the screen</string>
     <string name="confirm_title">Approval required</string>
+    <string name="tell_time">The time is %1$s.</string>
+    <string name="tell_date">Today is %1$s.</string>
+    <string name="tell_battery">Battery is at %1$d percent.</string>
+    <string name="tell_battery_charging">Battery is at %1$d percent and charging.</string>
+    <string name="island_idle">Mika</string>
+    <string name="island_listening">Listening…</string>
+    <string name="island_thinking">Thinking…</string>
+    <string name="island_working">Working…</string>
+    <string name="island_confirm">%1$s?</string>
+    <string name="island_yes">Yes</string>
+    <string name="island_no">No</string>
+    <string name="island_stop">Stop</string>
 </resources>
